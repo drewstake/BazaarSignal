@@ -244,29 +244,6 @@
   padding: 8px;
   border-bottom: 1px solid #263d51;
 }
-.settings-sections {
-  display: grid;
-  gap: 26px;
-}
-.settings-links {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 20px;
-}
-.settings-links a {
-  color: #acd5c9;
-}
-.settings-links a[aria-current] {
-  color: #8fecc0;
-  text-decoration: underline;
-}
-.settings-sections > section {
-  scroll-margin-top: 24px;
-}
-.settings-sections > section > h2 {
-  margin: 0 0 14px;
-  font-size: 18px;
-}
 @media (max-width: 1100px) {
   .admin-cards {
     grid-template-columns: repeat(2, minmax(0, 1fr));

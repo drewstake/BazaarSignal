@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { Gem } from "lucide-react";
 import { isFresh } from "../../shared/market";
+import { meetsPercentage } from "../../shared/percentage";
 import {
   flipLot,
   flipLots,
@@ -36,7 +37,8 @@ import { marketRequest } from "./api";
 import { loadDailyHistory, type DailyHistory } from "./daily-price-history";
 import PriceHistoryPlot from "./PriceHistoryPlot";
 import { MarketCard, MarketGrid } from "./MarketCards";
-import { visiblePoll } from "./polling";
+import { PAUSED_MESSAGE, visiblePoll } from "./polling";
+import { useMarketPolicy } from "./use-market-policy";
 import { useVisibleNow } from "./use-visible-now";
 
 const readable = (id: string) =>
@@ -210,8 +212,10 @@ function HistoryEvidence({
     [failed, setFailed] = useState(false);
   const [full, setFull] = useState(false),
     [endDate, setEndDate] = useState("");
+  const waiting = (useMarketPolicy().retryAt ?? 0) > Date.now();
   useEffect(() => {
     let active = true;
+    setFailed(false);
     void loadDailyHistory(item.id)
       .then((h) => {
         if (active) setArchive(h);
@@ -222,13 +226,12 @@ function HistoryEvidence({
     return () => {
       active = false;
     };
-  }, [item.id]);
+  }, [item.id, through, waiting]);
   const first = full
     ? (archive?.points[0]?.day ?? through - days + 1)
     : through - days + 1;
-  const last = endDate
-    ? Math.max(first, Date.parse(endDate) / HISTORY_DAY_MS)
-    : through;
+  const requestedEnd = Date.parse(endDate) / HISTORY_DAY_MS;
+  const last = requestedEnd >= first && requestedEnd <= through ? requestedEnd : through;
   const points = useMemo(
     () =>
       archive?.points.filter(
@@ -286,7 +289,7 @@ function HistoryEvidence({
             type="date"
             min={date(first)}
             max={date(through)}
-            value={endDate || date(through)}
+            value={date(last)}
             onChange={(e) => {
               if (e.target.validity.valid) setEndDate(e.target.value);
             }}
@@ -451,6 +454,8 @@ export default function FlipSection() {
     [lot, setLot] = useState(flipLot);
   const [selected, setSelected] = useState("");
   const now = useVisibleNow(30_000);
+  const policy = useMarketPolicy();
+  const message = error || (policy.mode === "paused" ? policy.reason || PAUSED_MESSAGE : "");
   useEffect(
     () =>
       visiblePoll(async (signal) => {
@@ -471,14 +476,14 @@ export default function FlipSection() {
               e instanceof Error ? e.message : "Flip finder unavailable.",
             );
         }
-      }, PAID_PILOT_INTERVAL),
+      }, PAID_PILOT_INTERVAL, 0, true, { cacheFirst: true }),
     [lot],
   );
   const stale =
-    !!error || !!board?.stale || (!!board && !isFresh(board.at, now));
+    !!message || !!board?.stale || (!!board && !isFresh(board.at, now));
   const listed = (rows: FlipRow[]) =>
     rows.filter(
-      (r) => (r.discount ?? 0) >= discount || r.effect?.kind === "demand",
+      (r) => meetsPercentage(r.discount ?? 0, discount) || r.effect?.kind === "demand",
     );
   const rows = board && !stale ? listed(board.periods[days]) : [];
   const watch = board
@@ -554,7 +559,7 @@ export default function FlipSection() {
           </label>
         </div>
       </header>
-      {error && <p role="alert">{error}</p>}
+      {message && <p role="alert">{message}</p>}
       {board ? (
         <>
           <p className="trend-meta">
@@ -685,7 +690,7 @@ export default function FlipSection() {
           )}
         </>
       ) : (
-        !error && <p role="status">Checking order books and daily prices…</p>
+        !message && <p role="status">Checking order books and daily prices…</p>
       )}
       <details className="trend-criteria">
         <summary>How the estimates work</summary>

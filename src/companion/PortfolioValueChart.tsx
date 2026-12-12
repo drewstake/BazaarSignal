@@ -56,17 +56,40 @@ export default function PortfolioValueChart({
   );
   const signature = snapshot?.signature;
   useEffect(() => {
-    if (snapshot)
-      setHistory((previous) => appendValueSnapshot(previous, snapshot));
-  }, [signature]);
+    const sync = (event: StorageEvent) => {
+      if (event.key !== storageKey) return;
+      try {
+        // Events from another tab may arrive after a newer local write.
+        setHistory(parseValueHistory(localStorage.getItem(storageKey)));
+      } catch {
+        setSavedOnDevice(false);
+      }
+    };
+    window.addEventListener("storage", sync);
+    return () => window.removeEventListener("storage", sync);
+  }, [storageKey]);
   useEffect(() => {
-    try {
-      localStorage.setItem(storageKey, JSON.stringify(history));
-      setSavedOnDevice(true);
-    } catch {
-      setSavedOnDevice(false);
-    }
-  }, [history, storageKey]);
+    if (!snapshot) return;
+    let active = true;
+    const record = () => {
+      if (!active) return;
+      try {
+        // Re-read inside the writer lock. Two tabs observing the same sample
+        // should append once, and a stale tab must not replace newer points.
+        const stored = parseValueHistory(localStorage.getItem(storageKey));
+        const next = appendValueSnapshot(stored, snapshot);
+        if (next !== stored) localStorage.setItem(storageKey, JSON.stringify(next));
+        setHistory(next);
+        setSavedOnDevice(true);
+      } catch {
+        setHistory(previous => appendValueSnapshot(previous, snapshot));
+        setSavedOnDevice(false);
+      }
+    };
+    if (navigator.locks) void navigator.locks.request(storageKey, record).catch(record);
+    else record();
+    return () => { active = false; };
+  }, [storageKey, signature]);
   useEffect(() => setActive(null), [period, history]);
 
   // Keep exact rolling-window boundaries, while reusing geometry as long as
@@ -201,7 +224,9 @@ export default function PortfolioValueChart({
               className="value-chart-plot"
               onPointerMove={selectPoint}
               onPointerDown={selectPoint}
-              onPointerLeave={() => setActive(null)}
+              onPointerLeave={(event) => {
+                if (event.pointerType === "mouse") setActive(null);
+              }}
             >
               <svg
                 viewBox="0 0 1000 260"

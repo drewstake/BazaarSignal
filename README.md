@@ -10,7 +10,8 @@ The website returned HTTP 200 on October 30, 2026. That verifies the hosted page
 
 - **Portfolios:** named portfolios, whole-item quantities, average purchase price or total cost basis, additional purchases with weighted costs, and available coins as buying power. Holdings are entered manually; there is no inventory sync or automatic trading.
 - **Estimated returns:** Bazaar valuation uses the lowest sell offer (best ask), before fees. Unrealized gains and percentage returns use the matching acquisition basis. Missing prices produce incomplete coverage, not zero-valued holdings. Separate liquidation calculations require sufficient buy-bid depth and fee evidence.
-- **Notifications:** opt-in email for upward/downward percentage crossings relative to average acquisition cost or a server-captured price. Settings support editing, pausing and deleting. Delivery requires an eligible fresh sample, verified identity, enabled preferences and an operating backend; saving a notification sends no email.
+- **Notifications:** opt-in email when a price crosses an exact coin target or moves by a chosen percentage from average acquisition cost or a server-captured price. Settings support editing, pausing and deleting. Delivery requires a fresh sample, verified identity, enabled preferences and an operating backend. Saving a notification sends no email.
+- **Trending and Flip finder:** compare sell offers over 1, 6 or 24 hours. Filter historical discounts by period, minimum discount and lot size, then inspect comparable dips and recovery evidence.
 - **Public search and item pages:** a bundled catalog, shareable item links, sell offers and buy orders with up to 30 returned levels per side. Typing searches locally; selected items read the shared cache.
 - **History:** daily closes from the archive, device-local item observations, and device-local portfolio value history. These are distinct datasets, not a complete trading ledger.
 
@@ -72,7 +73,7 @@ Install test Chromium with `npx playwright install chromium`. CI runs the unit s
 
 ## Data and service limits
 
-Prices are sampled cached observations, not live executable quotes. Stale values retain their timestamps; missing prices stay unavailable. Read windows, server backoff, budget limits and expiry may delay or stop updates. The checked-in paid-pilot configuration expires **November 1, 2026 at 07:00 UTC**; this README does not imply it is renewed or currently running. The item-page “Hourly snapshot” display tolerance is distinct from the stricter three-minute alert/trading freshness check.
+Prices are sampled observations. Stale values retain their timestamps and missing prices stay unavailable. Read windows, server backoff, budget limits and expiry may delay or stop updates. The historical paid-pilot configuration specifies **November 1, 2026 at 07:00 UTC** as its expiry. The item page labels a scheduled snapshot using the collection interval and a two-minute publication allowance. Alerts and actionable flips require a sample no more than three minutes old.
 
 Daily closes use the last actual observation before midnight in **fixed EST (UTC−05:00)**. Missing dates remain missing data even when chart lines connect surrounding observations. Device observations retain up to 90 days / 2,160 item samples; portfolio history is local to the current device and records complete observed estimates. See [portfolio behavior](docs/features/portfolios.md) and [price history](docs/features/price-history.md).
 

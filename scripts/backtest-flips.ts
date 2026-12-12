@@ -31,6 +31,7 @@ import {
   historyDayStart,
 } from "../shared/daily-price-history";
 import type { BazaarItem } from "../shared/companion/types";
+import { meetsPercentage } from "../shared/percentage";
 import { executeDepth } from "../shared/companion/bazaar";
 import { liquidMarket } from "../collector/trending";
 import { previewDay, releaseDay } from "../shared/flip-updates";
@@ -210,7 +211,7 @@ function study(
           };
       }
       const current = board.periods[days].find(
-        (r) => r.discount !== null && r.discount >= minimum,
+        (r) => r.discount !== null && meetsPercentage(r.discount, minimum),
       );
       for (const method of ["legacy", "current"] as const) {
         const p = method === "legacy" ? legacy : current;

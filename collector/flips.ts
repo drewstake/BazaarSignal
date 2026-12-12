@@ -29,6 +29,7 @@ import {
 import { historyDay } from "../shared/daily-price-history";
 import { trendLiquidity } from "../shared/trending";
 import { isFresh } from "../shared/market";
+import { meetsPercentage, percentChange } from "../shared/percentage";
 import { liquidMarket } from "./trending";
 import type { NpcChanges } from "./npc-prices";
 import { affectedFlipPrices, directFlipChanges } from "./flip-price-changes";
@@ -220,18 +221,19 @@ export function screenFlipQuotes(
       const data = ready.includes(days) ? averages[i] : null;
       const avg = data?.avg ?? null,
         target = data?.target ?? null;
-      const discount = avg ? (1 - entry / avg.offer) * 100 : null;
+      const discount = avg ? -percentChange(avg.offer, entry) : null;
+      const discounted = avg && entry < avg.median && meetsPercentage(discount ?? 0, 5);
       const sparseRef = consistent ? baselines.sparse[id]?.[i] : null;
       const indicativeDiscount = sparseRef
-        ? (1 - entry / sparseRef) * 100
+        ? -percentChange(sparseRef, entry)
         : null;
       if (
-        (!avg || discount! < 5 || entry >= avg.median) &&
+        !discounted &&
         effect?.kind !== "demand" &&
-        (indicativeDiscount ?? 0) < 5
+        !meetsPercentage(indicativeDiscount ?? 0, 5)
       )
         continue;
-      const rise = target === null ? null : (target / immediate - 1) * 100;
+      const rise = target === null ? null : percentChange(immediate, target);
       const evidence = comparableRecoveries(
         data?.episodes ?? [],
         discount ?? 0,
@@ -249,18 +251,18 @@ export function screenFlipQuotes(
         );
       if (!liquid || !supportedQuotes(entry, immediate))
         reasons.push(
-          economics.spread > trendLiquidity.maxSpreadPct
+          !meetsPercentage(trendLiquidity.maxSpreadPct, economics.spread)
             ? "Wide spread"
             : "Insufficient near-book depth or weekly activity",
         );
-      else if (economics.spread > 10) reasons.push("Wide spread");
+      else if (!meetsPercentage(10, economics.spread)) reasons.push("Wide spread");
       if (effect?.kind === "demand" && effect.cutoff === undefined)
         reasons.push("Uncertain farming demand effect");
       if (falling.has(id)) reasons.push("Daily bids are still falling");
       const net = target === null ? null : target - bazaarTax(target) - entry;
       if (net !== null && net <= 0)
         reasons.push("Recent bids are below break-even");
-      if (discount !== null && (discount < 5 || entry >= avg!.median))
+      if (avg && !discounted)
         reasons.push("Entry is near the active baseline");
       const resolved = evidence.hits + evidence.misses,
         total = resolved + evidence.incomplete;

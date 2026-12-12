@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useState } from "react";
 import { TrendingUp } from "lucide-react";
 import PriceHistoryPlot from "./PriceHistoryPlot";
 import { fixtureMode, marketUrl } from "./api";
+import { useMarketPolicy } from "./use-market-policy";
 import type { SearchMarketDetail } from "./bazaar-search-data";
 import {
   bazaarPriceHistoryKey,
@@ -61,6 +62,7 @@ export default function BazaarPriceChart({
   const [archiveStatus, setArchiveStatus] = useState("Loading daily history…");
   const [period, setPeriod] = useState(fixtureMode ? 0 : 1);
   const completedDay = historyDay(now);
+  const waiting = (useMarketPolicy().retryAt ?? 0) > now;
   useEffect(() => {
     if (fixtureMode) return;
     let cancelled = false;
@@ -84,7 +86,7 @@ export default function BazaarPriceChart({
     return () => {
       cancelled = true;
     };
-  }, [itemId, completedDay]);
+  }, [itemId, completedDay, waiting]);
 
   useEffect(() => {
     const point = bazaarPricePoint(detail.item);

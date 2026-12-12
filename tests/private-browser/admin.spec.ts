@@ -239,6 +239,10 @@ test("Settings legacy links select the corresponding section and unsubscribe sta
   ).toBeVisible();
   await page.goto("/#view=account");
   await expect(page).toHaveURL(/#view=settings&section=account$/);
+  const sections = page.getByRole("navigation", { name: "Settings sections" });
+  const account = await sections.getByRole("link", { name: "Account & email" }).boundingBox();
+  const alerts = await sections.getByRole("link", { name: "Alerts" }).boundingBox();
+  expect(alerts!.x).toBeGreaterThan(account!.x + account!.width);
   await expect(
     page.getByLabel("Allow email for my holding notifications"),
   ).toBeVisible();

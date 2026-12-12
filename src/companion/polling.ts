@@ -28,6 +28,8 @@ function armDeadline() {
     deadlineTimer = setTimeout(expire, Math.min(2147483647, Math.max(0, directive.expiresAt - Date.now())));
 }
 armDeadline();
+// Rendering reads the snapshot without rearming timers or notifying listeners.
+export const marketPolicySnapshot = () => directive;
 export const pollingDirective = () => { expire(); return directive; };
 export const nextScheduledMarketCheck = (after = Date.now()) =>
   liveMode && pollingDirective().mode !== 'paused' ? Math.max(nextMarketRead(after, directive.pollMs),directive.retryAt??0) : null;
@@ -58,7 +60,7 @@ export function visiblePoll(
   interval = 20_000,
   initialDelay = 0,
   market = true,
-  options: { retryFailures?: boolean } = {},
+  options: { retryFailures?: boolean; cacheFirst?: boolean } = {},
 ) {
   const hidden = () => document.visibilityState === "hidden";
   let closed = false, busy = false, completedAt = 0, attempted = false;
@@ -74,6 +76,12 @@ export function visiblePoll(
     if (!closed && !hidden() && !busy && !(attempted && paused())) {
       const policy = market ? pollingDirective() : undefined;
       const retryAt = policy?.retryAt;
+      // Only opt in for readers that enforce the deadline at the network
+      // boundary. They can still display local data while new reads must wait.
+      if (!attempted && options.cacheFirst) {
+        timer = setTimeout(run, initialDelay);
+        return;
+      }
       // A server recovery deadline replaces the normal clock slot. Consume it
       // once so a failed retry without a new directive cannot create a hot loop.
       const recoveryAt = retryAt !== attemptedRetryAt ? retryAt : undefined;
@@ -129,7 +137,7 @@ export function visiblePoll(
     else schedule();
   };
   const policy = () => {
-    if (paused()) { clearTimeout(timer); controller?.abort(); }
+    if (paused() && (attempted || !options.cacheFirst)) { clearTimeout(timer); controller?.abort(); }
     else schedule();
   };
   schedule();

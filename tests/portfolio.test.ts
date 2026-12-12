@@ -177,6 +177,30 @@ describe("portfolio holdings and valuations", () => {
   });
 });
 describe("percentage notifications", () => {
+  it.each(["acquisition", "sample"] as const)(
+    "fires exactly once on decimal boundaries for the %s baseline",
+    (baseline) => {
+      const settings = {
+        ...notification, baseline, capturedPrice: 100, up: 0.1, down: 0.1,
+      };
+      let state = blankCrossing();
+      let stamp = now - 10000;
+      function check(price: number) {
+        const result = evaluateNotification(settings, holding, value(price, stamp++), state, now);
+        state = result.state;
+        return result.events.map((event) => event.direction);
+      }
+      expect(check(100)).toEqual([]);
+      expect(check(100.099999)).toEqual([]);
+      expect(check(100.1)).toEqual(["up"]);
+      expect(check(100.1)).toEqual([]);
+      expect(check(99.900001)).toEqual([]);
+      expect(check(99.9)).toEqual(["down"]);
+      expect(check(99.9)).toEqual([]);
+      expect(check(100)).toEqual([]);
+      expect(check(100.1)).toEqual(["up"]);
+    },
+  );
   it("primes, crosses once, deduplicates, rearms and handles both directions", () => {
     let state = blankCrossing(),
       stamp = now - 10000;

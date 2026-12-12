@@ -1,4 +1,5 @@
 import { trendLiquidity } from "./trending";
+import { meetsPercentage, percentChange } from "./percentage";
 import { bazaarTax, DEFAULT_BAZAAR_TAX } from "./companion/fees";
 import type { MarketEffect } from "./flip-updates";
 
@@ -97,7 +98,7 @@ export function supportedQuotes(offer: number | null, bid: number | null) {
     Number.isFinite(bid) &&
     bid > 0 &&
     bid < offer &&
-    bid >= offer * (1 - trendLiquidity.maxSpreadPct / 100)
+    meetsPercentage(percentChange(offer, bid), -trendLiquidity.maxSpreadPct)
   );
 }
 export function quantile(values: number[], fraction: number) {
@@ -138,9 +139,9 @@ export function flipAverage(
 
 // Used by the original discount strategy in the paired replay.
 export function flipScenario(entry: number, avg: FlipAverage, minimum: number) {
-  const discount = (1 - entry / avg.offer) * 100;
+  const discount = -percentChange(avg.offer, entry);
   const upside = avg.bid - bazaarTax(avg.bid) - entry;
-  return discount >= minimum && entry < avg.median && upside > 0
+  return meetsPercentage(discount, minimum) && entry < avg.median && upside > 0
     ? { discount, upside }
     : null;
 }
@@ -211,7 +212,9 @@ export function dipEpisodes(
     if (day <= through - evidenceDays || day < nextDay || priorTarget) continue;
     const prior = quotes.slice(Math.max(0, i - days), i);
     const avg = flipAverage(prior, day - 1, days, { day: cutoff });
-    if (!avg || ask! >= avg.median || ask! > 0.95 * avg.offer) continue;
+    if (!avg || ask! >= avg.median) continue;
+    const discount = -percentChange(avg.offer, ask!);
+    if (!meetsPercentage(discount, 5)) continue;
     const target = conservativeBid(prior, day - 1, days, cutoff);
     if (!target || target - bazaarTax(target) <= ask!) continue;
     const outcome = followUp(
@@ -223,8 +226,8 @@ export function dipEpisodes(
     ).outcome;
     episodes.push([
       day,
-      (1 - ask! / avg.offer) * 100,
-      (target / bid! - 1) * 100,
+      discount,
+      percentChange(bid!, target),
       outcome,
     ]);
     nextDay = day + recoveryDays + 1;
@@ -244,8 +247,8 @@ export function comparableRecoveries(
   for (const episode of episodes) {
     const [, dip, climb, outcome] = episode;
     if (
-      Math.abs(dip - discount) > Math.max(5, discount * 0.25) ||
-      Math.abs(climb - rise) > Math.max(5, rise * 0.25)
+      !meetsPercentage(Math.max(5, discount * 0.25), Math.abs(dip - discount)) ||
+      !meetsPercentage(Math.max(5, rise * 0.25), Math.abs(climb - rise))
     )
       continue;
     matched.push(episode);
@@ -266,7 +269,7 @@ export function bookEconomics(entry: number, immediate: number) {
     entry,
     immediate,
     tax,
-    spread: (1 - immediate / entry) * 100,
+    spread: -percentChange(entry, immediate),
     breakEven: entry / (1 - DEFAULT_BAZAAR_TAX / 100),
     loss: entry - immediate + tax,
   };

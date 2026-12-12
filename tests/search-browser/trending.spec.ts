@@ -1,5 +1,23 @@
 import { expect, test } from "@playwright/test";
 
+test("a market pause finishes both ranking panels instead of leaving them loading", async ({ page }) => {
+  await page.clock.install({ time: Date.parse("2026-10-30T18:02:00Z") });
+  await page.route("https://**", route => route.abort());
+  let reads = 0;
+  await page.route("**/api/companion/**", route => {
+    reads++;
+    return route.fulfill({status:503, json:{
+      error: "Market paused for maintenance",
+      usage: {mode:"paused", pollMs:0, reason:"Market paused for maintenance"},
+    }});
+  });
+  await page.goto("/#view=trending");
+  await expect(page.getByRole("alert")).toHaveCount(2);
+  await expect(page.getByRole("status")).toHaveCount(0);
+  await page.clock.fastForward(3600000);
+  expect(reads).toBeLessThanOrEqual(2);
+});
+
 test("public Trending ranks sell offers by default and switches periods with the same response", async ({ page }) => {
   let loads = 0;
   // Match this suite's configured October market release.

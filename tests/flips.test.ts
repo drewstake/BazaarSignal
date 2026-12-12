@@ -6,6 +6,7 @@ import {
   flipAverage,
   flipScenario,
   followUp,
+  supportedQuotes,
   type DailyQuote,
 } from "../shared/flips";
 import { archiveQuotes, flipBoard, summarizeFlips } from "../collector/flips";
@@ -56,10 +57,20 @@ it("requires full days, two sides, 60% coverage, recent quotes and an after-tax 
   const avg = flipAverage([...steady, quote(day + 1, 1, 0.9)], day, 90)!;
   expect(avg).toEqual({ offer: 100, bid: 96, median: 100, days: 90 });
   expect(flipScenario(75, avg, 20)?.upside).toBeCloseTo(19.8);
+  expect(flipScenario(80, avg, 20)?.discount).toBe(20);
+  expect(flipScenario(80.0001, avg, 20)).toBeNull();
   expect(flipScenario(75, avg, 30)).toBeNull();
   expect(flipAverage(steady.slice(-53), day, 90)).toBeNull();
   expect(flipAverage(steady.slice(0, -3), day, 7)).toBeNull();
   expect(flipAverage([quote(day, 1e8, 100)], day, 7)).toBeNull();
+});
+it("keeps exact minimum discounts on the board and in comparable dips", () => {
+  expect(supportedQuotes(3, 2.4)).toBe(true);
+  expect(supportedQuotes(3, 2.399999)).toBe(false);
+  const summary = summarizeFlips([shard({ X: steady })], day);
+  const board = flipBoard([item("X", 80, 77)], historyDayStart(day + 1), summary);
+  expect(board.watchlist[7][0].discount).toBe(20);
+  expect(dipEpisodes([...steady, quote(day + 1, 80, 77)], day + 1, 7)[0][1]).toBe(20);
 });
 it("joins archive shards and ranks an unrelated temporary dip after the farming update", () => {
   const shards = [

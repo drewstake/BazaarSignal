@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import { SessionReads } from "./session-reads";
 import { publishPrivateChange, watchPrivateChanges } from "./private-workspace-sync";
 import type { User } from "firebase/auth";
@@ -8,7 +8,8 @@ import { localWorkspace } from "../local-workspace";
 import { exact, formatCoinTarget, percent, ItemArt, SkyIcon } from "./components";
 import { fixtureMode } from "./api";
 import { portfolioMarket, reconcilePortfolioPrices, visiblePortfolioPresence } from "./portfolio-market";
-import { pollingDirective, visiblePoll } from "./polling";
+import { visiblePoll } from "./polling";
+import { useMarketPolicy } from "./use-market-policy";
 import { ownerCandidate } from "./usage-access";
 import {
   loadHolding,
@@ -42,15 +43,14 @@ import SettingsNotificationEditor from "./SettingsNotificationEditor";
 import "./portfolio.css";
 import "./skyblock-theme.css";
 import "./night-market-workspace.css";
-import "./admin-dashboard.css";
-import NightMarketAccount from "./NightMarketAccount";
-import NightMarketNotifications from "./NightMarketNotifications";
 import PortfolioValueChart from "./PortfolioValueChart";
 import { useVisibleNow } from "./use-visible-now";
 const AdminDashboard = lazy(() => import("./AdminDashboard"));
+const SettingsSections = lazy(() => import("./SettingsSections"));
 
 import type { portfolioRoute } from "./PortfolioApp";
 type View = ReturnType<typeof portfolioRoute>["view"];
+const emptyHoldings: Holding[] = [];
 function notificationSummary(notification: HoldingNotification, holding: Holding) {
   const fixed = notification.baseline === "fixed";
   const format = (target: number) => fixed ? `${formatCoinTarget(target)} coins` : `${target}%`;
@@ -77,10 +77,12 @@ export default function Workspace({
 }) {
   const reads = useRef(new SessionReads()).current;
   const [portfolios, setPortfolios] = useState<Portfolio[]>([]),
-    [holdings, setHoldings] = useState<Holding[]>([]),
+    [loadedHoldings, setLoadedHoldings] = useState<{
+      portfolioId: string;
+      items: Holding[] | null;
+    } | null>(null),
     [notifications, setNotifications] = useState<HoldingNotification[]>([]),
     [loading, setLoading] = useState(true),
-    [holdingLoading, setHoldingLoading] = useState(false),
     [busy, setBusy] = useState(false),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
@@ -102,6 +104,14 @@ export default function Workspace({
     >(null),
     [name, setName] = useState(""),
     [removal, setRemoval] = useState<Holding | "portfolio" | null>(null);
+  const selected =
+    portfolios.find((p) => p.id === route.portfolioId) ??
+    (!route.portfolioId ? portfolios[0] : undefined);
+  // The chart can mount for a new link before the holdings effect runs.
+  // Never give it the previous portfolio's totals, even for one render.
+  const current = loadedHoldings?.portfolioId === selected?.id ? loadedHoldings : null;
+  const holdings = current?.items ?? emptyHoldings;
+  const holdingLoading = !current;
   const now = useVisibleNow(
     5000,
     route.view === "portfolios" && !!holdings.length,
@@ -112,41 +122,34 @@ export default function Workspace({
   >({});
   useEffect(() => setSettingsNotification(null), [route.view, user]);
   const privateRefresh = useRef({ at: Date.now(), dirty: false });
+  const refresh = useEffectEvent(() => {
+    if (auth?.currentUser !== user || document.visibilityState === 'hidden' ||
+        !['portfolios', 'settings'].includes(route.view) || busy || editor ||
+        notificationEditor || settingsNotification || portfolioEditor || removal ||
+        buyingPowerEditing) return;
+    if (!privateRefresh.current.dirty && Date.now() - privateRefresh.current.at < 60_000) return;
+    privateRefresh.current = { at: Date.now(), dirty: false };
+    reads.invalidate();
+    setReload(v => v + 1);
+  });
+  // Keep the debounced listener attached while editors open and close.
   useEffect(() => {
-    const refresh = () => {
-      if (auth?.currentUser !== user || document.visibilityState === 'hidden' ||
-          !['portfolios', 'settings'].includes(route.view) || busy || editor ||
-          notificationEditor || settingsNotification || portfolioEditor || removal ||
-          buyingPowerEditing) return;
-      if (!privateRefresh.current.dirty && Date.now() - privateRefresh.current.at < 60_000) return;
-      privateRefresh.current = { at: Date.now(), dirty: false };
-      reads.invalidate();
-      setReload(v => v + 1);
-    };
-    const changed = () => { privateRefresh.current.dirty = true; refresh(); };
-    const stop = watchPrivateChanges(user.uid, changed);
+    const stop = watchPrivateChanges(user.uid, () => {
+      privateRefresh.current.dirty = true;
+      refresh();
+    });
     window.addEventListener('focus', refresh);
     document.addEventListener('visibilitychange', refresh);
-    refresh(); // Apply deferred changes after an editor closes or private navigation.
     return () => {
       stop();
       window.removeEventListener('focus', refresh);
       document.removeEventListener('visibilitychange', refresh);
     };
-  }, [user, route.view, busy, editor, notificationEditor, settingsNotification, portfolioEditor, removal, buyingPowerEditing, reads]);
-  const selected =
-    portfolios.find((p) => p.id === route.portfolioId) ??
-    (!route.portfolioId ? portfolios[0] : undefined);
-  useEffect(() => setNotice(""), [route.view]);
+  }, [user]);
   useEffect(() => {
-    if (
-      route.view === "settings" &&
-      new URLSearchParams(location.hash.slice(1)).has("section")
-    )
-      document
-        .getElementById(`settings-${route.section}`)
-        ?.scrollIntoView({ block: "start" });
-  }, [route.view, route.section]);
+    refresh(); // Apply deferred changes after an editor closes or private navigation.
+  }, [user, route.view, busy, editor, notificationEditor, settingsNotification, portfolioEditor, removal, buyingPowerEditing]);
+  useEffect(() => setNotice(""), [route.view]);
   useEffect(() => {
     let alive = true;
     setLoading(true);
@@ -218,28 +221,25 @@ export default function Workspace({
   }, [user, notifications, portfolios, loading, reload, route.view]);
   useEffect(() => {
     let alive = true;
-    setHoldings([]);
+    setLoadedHoldings(null);
     setEditor(null);
     setNotificationEditor(null);
     setRemoval(null);
     setPortfolioEditor(null);
-    if (!selected || route.view !== "portfolios") {
-      setHoldingLoading(false);
-      return;
-    }
-    setHoldingLoading(true);
+    if (!selected || route.view !== "portfolios") return;
     reads
       .read(`holdings/${selected.id}`, () =>
         loadHoldings(user.uid, selected.id),
       )
       .then((h) => {
-        if (alive && auth?.currentUser === user) setHoldings(h);
+        if (alive && auth?.currentUser === user)
+          setLoadedHoldings({ portfolioId: selected.id, items: h });
       })
       .catch((e) => {
-        if (alive) setError(e.message);
-      })
-      .finally(() => {
-        if (alive) setHoldingLoading(false);
+        if (alive && auth?.currentUser === user) {
+          setLoadedHoldings({ portfolioId: selected.id, items: null });
+          setError(e.message);
+        }
       });
     return () => {
       alive = false;
@@ -276,9 +276,9 @@ export default function Workspace({
           setMarketError(signal.aborted ? 'Prices are taking too long to load. Retrying automatically.' : (e as Error).message);
         throw e;
       }
-    }, 20_000, 0, true, { retryFailures: true });
+    }, 20_000, 0, true, { retryFailures: true, cacheFirst: true });
   }, [priceAssets, route.view]);
-  const paused = pollingDirective().mode === "paused";
+  const paused = useMarketPolicy().mode === "paused";
   const totals = useMemo(
     () =>
       portfolioTotals(
@@ -447,66 +447,40 @@ export default function Workspace({
         </p>
       )}
       {route.view === "settings" ? (
-        <div className="settings-sections">
-          <nav className="settings-links" aria-label="Settings sections">
-            <a
-              href="#view=settings&section=account"
-              aria-current={
-                route.section === "account" ? "location" : undefined
-              }
-            >
-              Account &amp; email
-            </a>
-            <a
-              href="#view=settings&section=notifications"
-              aria-current={
-                route.section === "notifications" ? "location" : undefined
-              }
-            >
-              Alerts
-            </a>
-          </nav>
-          <section id="settings-account" className="account-workspace">
-            <h2>Account &amp; email</h2>
-            <NightMarketAccount
-              user={user}
-              emailEnabled={emailEnabled}
-              disabled={busy || loading}
-              paused={paused}
-              onEmailChange={(enabled) => {
+        <Suspense fallback={!loading && <p role="status">Loading settings…</p>}>
+          <SettingsSections
+            section={route.section}
+            account={{
+              user,
+              emailEnabled,
+              disabled: busy || loading,
+              paused,
+              onEmailChange: (enabled) => {
                 setEmailEnabled(enabled);
                 void action(
                   () => emailPreference(user.uid, enabled),
-                  enabled
-                    ? "Email delivery enabled."
-                    : "Email delivery disabled.",
+                  enabled ? "Email delivery enabled." : "Email delivery disabled.",
                   "preference",
                 ).then((saved) => {
                   if (!saved && auth?.currentUser === user)
                     setEmailEnabled(!enabled);
                 });
-              }}
-            />
-          </section>
-          <section
-            id="settings-notifications"
-            className="notifications-workspace"
-          >
-            <h2>Alerts</h2>
-            <NightMarketNotifications
-              notifications={notifications}
-              portfolios={portfolios}
-              baselines={notificationBaselines}
-              emailEnabled={emailEnabled}
-              paused={paused}
-              fixture={fixtureMode}
-              loading={loading}
-              busy={busy}
-              edit={(notification) => {
+              },
+            }}
+            alerts={{
+              notifications,
+              portfolios,
+              baselines: notificationBaselines,
+              emailEnabled,
+              paused,
+              fixture: fixtureMode,
+              loading,
+              busy,
+              edit: (notification) => {
                 setError("");
                 setSettingsNotification(notification);
-              }}
-              change={(notification, operation) =>
+              },
+              change: (notification, operation) =>
                 void action(
                   () =>
                     changeNotification(
@@ -521,11 +495,10 @@ export default function Workspace({
                     ? "Notification deleted."
                     : "Notification updated.",
                   "notifications",
-                )
-              }
-            />
-          </section>
-        </div>
+                ),
+            }}
+          />
+        </Suspense>
       ) : (
         <>
           {!loading &&
@@ -828,6 +801,8 @@ export default function Workspace({
                     )}
                     {holdingLoading ? (
                       <p role="status">Loading holdings…</p>
+                    ) : current?.items === null ? (
+                      <p>Holdings unavailable. Reload saved data to try again.</p>
                     ) : !holdings.length ? (
                       <section className="panel empty holdings-empty">
                         <SkyIcon name="bazaar-crate" size={48} />

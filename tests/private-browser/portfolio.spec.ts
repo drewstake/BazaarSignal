@@ -65,13 +65,13 @@ const noOverflow = async (page: Page) =>
       () => document.documentElement.scrollWidth <= innerWidth,
     ),
   ).toBe(true);
-async function seedPrices(page: Page) {
+async function seedPrices(page: Page, price = 14000000) {
   const stamp = Date.now() - 10000,
     item = {
       ...normalizeBazaar(
         "BOOSTER_COOKIE",
         {
-          buy_summary: [{ pricePerUnit: 14000000, amount: 1000, orders: 2 }],
+          buy_summary: [{ pricePerUnit: price, amount: 1000, orders: 2 }],
           sell_summary: [{ pricePerUnit: 13000000, amount: 500, orders: 2 }],
         },
         stamp,
@@ -409,6 +409,33 @@ test("notification controls persist, respect revisions and stay retired after ho
     "save",
   ]);
 });
+test("each legacy disable link requires its own confirmation and a retry clears the error", async ({page}) => {
+  const attempts: string[] = [];
+  await page.route("https://script.google.com/**", route => {
+    const request = route.request().postDataJSON();
+    expect(request.action).toBe("disable");
+    attempts.push(request.token);
+    return route.fulfill({json: attempts.length === 1
+      ? {ok:false, error:"Please retry this request."}
+      : {ok:true, data:{}}});
+  });
+  const confirm = page.getByRole("button", {name:"Disable alert"});
+  const done = page.getByText(/Alert disabled\./);
+  await page.goto("/#disable=first");
+  await confirm.click();
+  await expect(page.getByRole("alert")).toHaveText("Please retry this request.");
+  await confirm.click();
+  await expect(done).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await page.goto("/#disable=second");
+  await expect(confirm).toBeVisible();
+  await expect(done).toHaveCount(0);
+  expect(attempts).toEqual(["first", "first"]);
+  await confirm.click();
+  await expect(done).toBeVisible();
+  expect(attempts).toEqual(["first", "first", "second"]);
+});
+
 test("signed-out introduction and obsolete routes redirect without market requests", async ({
   page,
 }, info) => {
@@ -772,6 +799,48 @@ test("legacy positions migrate once on login and persist through reload", async 
   await expect(card.getByRole("cell", { name: "5", exact: true })).toBeVisible();
 });
 
+test("switching portfolio links never records the previous holdings in the new chart", async ({page}, info) => {
+  await signIn(page, `value-switch-${info.project.name}-${Date.now()}`);
+  await seedPrices(page);
+  await create(page, "Original");
+  await add(page);
+  const chart = page.getByRole("region", { name: "Portfolio value", exact: true });
+  await expect(chart.getByRole("img")).toBeVisible();
+  // Older accounts can have multiple portfolios reachable by their saved links.
+  const second = await page.evaluate(async () => {
+    const { auth } = await import("/src/data.ts");
+    const { savePortfolio } = await import("/src/companion/portfolio-store.ts");
+    return (await savePortfolio(auth.currentUser.uid, "Empty portfolio")).id;
+  });
+  await page.reload();
+  await expect(chart.getByRole("img")).toBeVisible();
+  await expect(chart).toContainText("Estimated value");
+  await page.goto("/#view=portfolios&portfolio=" + second);
+  await expect(page.getByRole("heading", {name:"Empty portfolio"})).toBeVisible();
+  await expect(page.getByRole("heading", {name:"No holdings yet"})).toBeVisible();
+  await expect(chart).toContainText("Add holdings to start your value chart.");
+  await expect(chart.getByRole("img")).toHaveCount(0);
+});
+
+test("portfolio history incorporates a new observation from a second tab", async ({page, context}, info) => {
+  await signIn(page, `value-tabs-${info.project.name}-${Date.now()}`);
+  await seedPrices(page);
+  await create(page, "Shared history");
+  await add(page);
+  const chart = page.getByRole("region", { name: "Portfolio value", exact: true });
+  await expect(chart.getByRole("img")).toHaveAccessibleName(/1 recorded snapshots/);
+  await seedPrices(page, 15000000);
+  const other = await context.newPage();
+  await other.route("**/api/companion/**", route => route.abort());
+  await other.route("https://**", route => route.abort());
+  await other.goto(page.url());
+  await expect(other.getByRole("img", {name:/Portfolio value: 2 recorded snapshots/})).toBeVisible();
+  await expect(chart.getByRole("img")).toHaveAccessibleName(/2 recorded snapshots.*4,305,000,000/);
+  await other.close();
+  await page.reload();
+  await expect(chart.getByRole("img")).toHaveAccessibleName(/2 recorded snapshots/);
+});
+
 test("portfolio value chart records real totals, survives reloads and excludes partial valuations", async ({ page }, info) => {
   await signIn(page, `value-chart-${info.project.name}-${Date.now()}`);
   await seedPrices(page);
@@ -796,6 +865,11 @@ test("portfolio value chart records real totals, survives reloads and excludes p
   await page.reload();
   await expect(chart.getByRole("img", { name: /Portfolio value: 2 recorded snapshots/ })).toBeVisible();
   const explorer = chart.getByRole("slider", { name: "Explore portfolio value history" });
+  if (info.project.name === "mobile") {
+    await chart.locator(".value-chart-plot").tap({position:{x:5, y:60}});
+    await expect(explorer).toHaveValue("0");
+    await expect(chart).toContainText("4,018,000,000 coins");
+  }
   await explorer.focus();
   await explorer.press("Home");
   await expect(chart).toContainText("4,018,000,000 coins");

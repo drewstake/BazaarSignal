@@ -9,11 +9,11 @@ import { ownerCandidate } from "./usage-access";
 import NightMarketLanding from "./NightMarketLanding";
 import BazaarSearch from "./BazaarSearch";
 import BazaarItemPage from "./BazaarItemPage";
-import TrendingPage from "./TrendingPage";
 import "./portfolio.css";
 import "./skyblock-theme.css";
 import "./night-market-workspace.css";
 const Workspace = lazy(() => import("./Workspace"));
+const TrendingPage = lazy(() => import("./TrendingPage"));
 type View = "portfolios" | "settings" | "admin" | "item" | "trending";
 export function portfolioRoute(hash = location.hash): {
   view: View;
@@ -212,11 +212,15 @@ export default function PortfolioApp() {
               </p>
             )}
             {route.disable ? (
-              <LegacyDisable token={route.disable} />
+              <LegacyDisable key={route.disable} token={route.disable} />
             ) : (
               <>
                 {route.view === "item" && <BazaarItemPage key={route.itemId} itemId={route.itemId} />}
-                {route.view === "trending" && <TrendingPage />}
+                {route.view === "trending" && (
+                  <Suspense fallback={<p role="status">Loading Trending…</p>}>
+                    <TrendingPage />
+                  </Suspense>
+                )}
                 {user && workspaceOwner.current === user.uid && (
                   <Suspense fallback={<p role="status">Loading workspace…</p>}>
                     <Workspace key={user.uid + ":" + epoch} user={user} route={route} />
@@ -250,6 +254,7 @@ function LegacyDisable({ token }: { token: string }) {
           disabled={busy}
           onClick={async () => {
             setBusy(true);
+            setError("");
             try {
               await requestBackend({ action: "disable", token, confirm: true });
               setDone(true);

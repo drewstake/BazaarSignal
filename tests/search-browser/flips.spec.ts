@@ -8,7 +8,9 @@ test("screens liquid discounts by period and threshold, then checks history for 
   await page.route("https://**", route => route.abort());
   let boardReads = 0, historyReads = 0;
   const row = {id:"SUMMONING_EYE",name:"Summoning Eye",entry:1100000,offer:1400000,bid:1350000,
-    avg:{median:1400000,days:78,offer:1400000,bid:1350000},immediate:1080000,spread:1.82,tax:13500,loss:33500,breakEven:1113924.05,target:1350000,rise:25,evidence:{hits:3,misses:0,incomplete:1},reasons:[],upside:233125,discount:21.43,buyVolume:105000,sellVolume:73000};
+    avg:{median:1400000,days:78,offer:1375000,bid:1350000},immediate:1080000,spread:1.82,tax:13500,loss:33500,breakEven:1113924.05,target:1350000,rise:25,evidence:{hits:3,misses:0,incomplete:1},reasons:[],upside:233125,
+    // Older cached boards can encode exactly 20% just below the filter.
+    discount:(1 - 1100000 / 1375000) * 100,buyVolume:105000,sellVolume:73000};
   await page.route("**/api/companion/flips", route => {
     boardReads++;
     const change = {day: throughDay - 1, before: 51200, after: 12800};
@@ -59,6 +61,12 @@ test("screens liquid discounts by period and threshold, then checks history for 
   await chart.getByLabel("Chart end").fill(historyDayLabel(throughDay - 1));
   await expect(chart.getByRole("img")).toHaveAccessibleName(/2 recorded days/);
   await expect(chart.getByRole("slider")).toHaveAttribute("aria-valuetext", /Instant buy: 400 coins/);
+  await chart.getByRole("checkbox", {name:"Full archive"}).check();
+  await chart.getByLabel("Chart end").fill(historyDayLabel(throughDay - 90));
+  await expect(chart.getByRole("img")).toHaveAccessibleName(/1 recorded days/);
+  await chart.getByRole("checkbox", {name:"Full archive"}).uncheck();
+  await expect(chart.getByLabel("Chart end")).toHaveValue(historyDayLabel(throughDay));
+  await expect(chart.getByRole("img")).toHaveAccessibleName(/3 recorded days/);
   await grid.getByRole("button",{name:"Check past dips"}).click();
   await expect(chart).toHaveCount(0);
   await grid.getByRole("button",{name:"Check past dips"}).click();

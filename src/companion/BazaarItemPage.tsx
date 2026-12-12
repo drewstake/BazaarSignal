@@ -10,7 +10,8 @@ import {
   selectedBazaarDetail,
   type SearchMarketDetail,
 } from "./bazaar-search-data";
-import { pollingDirective, visiblePoll } from "./polling";
+import { visiblePoll } from "./polling";
+import { useMarketPolicy } from "./use-market-policy";
 import { PAID_PILOT_INTERVAL } from "../../shared/paid-pilot";
 import SearchOrderBook from "./SearchOrderBook";
 import BazaarPriceChart from "./BazaarPriceChart";
@@ -42,7 +43,7 @@ export default function BazaarItemPage({ itemId }: { itemId: string }) {
       if (active) {
         setDetail(result);
       }
-    }, PAID_PILOT_INTERVAL);
+    }, PAID_PILOT_INTERVAL, 0, true, { cacheFirst: true });
     return () => {
       active = false;
       stopPolling();
@@ -52,7 +53,7 @@ export default function BazaarItemPage({ itemId }: { itemId: string }) {
   const sell = bookSideSummary(detail?.item?.bids, "sell");
   const noOrders = buy?.levels === 0 && sell?.levels === 0;
   const stale = detail && searchDetailStale(detail, now);
-  const policy = pollingDirective();
+  const policy = useMarketPolicy();
   const paused = policy.mode === "paused" || (policy.retryAt ?? 0) > now;
   async function copyLink() {
     try {

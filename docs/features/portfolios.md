@@ -16,9 +16,9 @@ Totals retain all acquisition costs but calculate gains from priced holdings and
 
 Implementation: [`portfolio.ts`](../../shared/companion/portfolio.ts), [`positions.ts`](../../shared/companion/positions.ts), [`portfolio-store.ts`](../../src/companion/portfolio-store.ts), [`portfolio-value-history.ts`](../../src/companion/portfolio-value-history.ts).
 
-## Percentage notifications
+## Price notifications
 
-Users opt in to email and choose upward/downward thresholds relative to average acquisition cost or a server-captured eligible sample. Creation/configuration sends no message. The first eligible observation primes crossing state; a later crossing can queue delivery. Staying outside does not repeatedly notify; returning inside rearms that direction. New settings use best ask; preserved old bid-based settings keep their basis until explicitly edited.
+Users opt in to email and choose upper or lower targets in coins per item, or percentage changes relative to average acquisition cost or a server-captured eligible sample. Saving the settings sends no message. The first eligible observation establishes the starting state. A later observation that reaches or crosses the target can queue delivery. Staying beyond the target does not repeatedly notify. Returning inside rearms that direction. New settings use the best ask. Older bid-based settings keep their basis until explicitly edited.
 
 Missing, stale or fixture prices cannot trigger notifications. Parent records, settings revisions, verified identity, preferences and quotas are checked before delivery. Pause/edit/delete cancel unsent work; in-flight email cannot be recalled. Backend availability, budget and expiry gates may stop evaluation. MailApp acceptance is not inbox receipt, and an ambiguous crash before receipt persistence can cause a duplicate retry.
 

@@ -6,7 +6,7 @@ Public search uses a bundled catalog. Selecting a valid item reads its saved ord
 
 Visible item pages schedule cache checks according to the operating mode and server directives. In the checked-in paid pilot, publication windows are :02/:17/:32/:47. Hidden pages stop scheduling; returning can perform one due check without replaying missed slots. Server backoff/retry deadlines, pause, expiry and budgets take precedence. Browsers do not start upstream collection.
 
-The item label permits one hour plus two minutes of publication allowance for “Hourly snapshot”; explicit stale flags, failed reads and invalid/older samples remain stale. Alert/trading freshness uses a stricter three-minute limit. Always read the timestamp and age rather than inferring recency from the page loading successfully. Relevant code: [`polling.ts`](../../src/companion/polling.ts), [`request-cache.ts`](../../src/companion/request-cache.ts), [`market.ts`](../../shared/market.ts).
+The “Scheduled snapshot” label allows the longer of 15 minutes and the current polling interval, plus two minutes for publication. Failed reads, invalid timestamps and explicitly stale samples still show as stale. Alerts and actionable flips have a three-minute freshness limit. During a temporary wait, a saved book can open immediately. New market and daily history reads respect the retry deadline. See [`polling.ts`](../../src/companion/polling.ts), [`request-cache.ts`](../../src/companion/request-cache.ts) and [`market.ts`](../../shared/market.ts).
 
 ## Daily closes
 
@@ -20,7 +20,7 @@ Local storage is `.local/price-history.sqlite` by default. Cloud storage uses co
 
 Device item observations retain up to **90 days / 2,160 samples** in browser storage, scoped to data source and item. They record observed samples, not a complete archive; demo samples are excluded. Daily history has no equivalent 365-day retention cap. If the daily archive is unavailable, order books and device history remain independent.
 
-Portfolio history stores complete observed estimates locally, separately from item history; missing quotes do not create false drops. Its day/week/month/all views reflect holding edits as well as price movements. Clearing browser data loses local history.
+Portfolio history stores complete observed estimates locally. Each account and portfolio has its own history, shared between tabs in the same browser profile. Missing quotes do not create false drops. Day, week, month and all-time views reflect holding edits as well as price movements. Clearing browser data removes local history.
 
 ## Operator utilities
 

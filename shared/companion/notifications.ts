@@ -1,4 +1,5 @@
 import { isFresh } from "../market";
+import { meetsPercentage, percentChange } from "../percentage";
 import { positive } from "../workflow";
 import {
   validPortfolioHolding,
@@ -151,9 +152,11 @@ export function evaluateNotification(
   if (!changed && value.sampledAt! <= state.lastSample)
     return { state, events, reason: "sample already evaluated" };
   const price = value.referencePrice!;
-  const relative = baseline === null ? null : { baseline, percent: ((price - baseline) / baseline) * 100 };
-  const above = notification.up !== null && (relative ? relative.percent >= notification.up : price >= notification.up),
-    below = notification.down !== null && (relative ? relative.percent <= -notification.down : price <= notification.down);
+  const relative = baseline === null ? null : { baseline, percent: percentChange(baseline, price) };
+  const above = notification.up !== null &&
+    (relative ? meetsPercentage(relative.percent, notification.up) : price >= notification.up);
+  const below = notification.down !== null &&
+    (relative ? meetsPercentage(-relative.percent, notification.down) : price <= notification.down);
   const prime = state.prime || changed;
   if (!prime)
     for (const direction of ["up", "down"] as const) {
