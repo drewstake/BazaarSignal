@@ -13,6 +13,20 @@ it('round trips the complete source snapshot and preserves legacy JSON', () => {
   }
 });
 
+it('fits a busy Bazaar book without dropping raw or normalized levels', () => {
+  // Reproducible high-entropy prices and quantities. The previous compression
+  // setting produced a 940,114-byte field, above the 896 KiB publication cap.
+  let seed = 42;
+  const next = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0);
+  const levels = Array.from({ length: 74_500 }, () => ({
+    amount: next() % 100_000, orders: next() % 30 + 1, pricePerUnit: (next() % 10_000_000) / 10,
+  }));
+  const raw = JSON.stringify({ raw: levels, normalized: levels });
+  const encoded = encodeInlineSnapshot('bazaar', raw);
+  expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(896 * 1024);
+  expect(decodeInlineSnapshot('bazaar', encoded)).toBe(raw);
+});
+
 it('rejects unknown, corrupt, oversized, or unsupported inline data without falling back', () => {
   expect(() => encodeInlineSnapshot('auctions', '{}')).toThrow('bound');
   expect(() => encodeInlineSnapshot('bazaar', 'x'.repeat(INLINE_RAW_LIMIT + 1))).toThrow('bound');
