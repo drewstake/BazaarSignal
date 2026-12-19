@@ -11,7 +11,7 @@ import { paidPilotAlertWindow, PAID_PILOT_INTERVAL } from '../shared/paid-pilot'
 import { CONTINUOUS_MARKET_ID } from '../shared/continuous-market';
 import { marketServiceActive } from '../shared/market-mode';
 import { MARKET_HOUR, MARKET_REFRESH_MS, marketAlertWindow } from '../shared/market-schedule';
-import { portfolioNotificationRequest, runPortfolioNotifications } from './portfolio-backend';
+import { orderWatchRequest, portfolioNotificationRequest, runPortfolioNotifications } from './portfolio-backend';
 import { readOwnerUsageReport } from './usage-report';
 import { readOwnerAdmin, readAdminHistory, scheduledAdminDailyTick } from './admin-report';
 import { adminClockWindow } from '../shared/admin';
@@ -118,7 +118,7 @@ export function doPost(e:any) {
     const request=JSON.parse(e.postData.contents),p=settings();
     const origins=[p.APP_URL,...(p.ALLOWED_ORIGINS || '').split(',').map((x:string)=>x.trim()).filter(Boolean)];
     if(request.version!==1 || !origins.includes(request.origin))throw new Error('Website origin is not configured.');
-    if(!['account','create','update','disable','portfolio-notification','legacy-pause','usage-report','admin-report','admin-history'].includes(request.action))throw new Error('Unsupported operation.');
+    if(!['account','create','update','disable','portfolio-notification','order-watch','legacy-pause','usage-report','admin-report','admin-history'].includes(request.action))throw new Error('Unsupported operation.');
     if(request.action==='disable') {
       if(request.confirm!==true || !/^[a-f0-9]{64}$/.test(request.token || ''))throw new Error('Confirm using the button in your alert link.');
       return output({ok:true,data:locked(()=>{
@@ -133,6 +133,10 @@ export function doPost(e:any) {
     if(request.action==='admin-report')return output({ok:true,data:readOwnerAdmin(identity)});
     if(request.action==='admin-history')return output({ok:true,data:readAdminHistory(identity)});
     if(request.action==='usage-report')return output({ok:true,data:readOwnerUsageReport(identity)});
+    if(request.action==='order-watch') {
+      const run=()=>orderWatchRequest(identity,request);
+      return output({ok:true,data:request.operation==='list'?run():locked(run)});
+    }
     if(request.action==='portfolio-notification')return output({ok:true,data:locked(()=>portfolioNotificationRequest(identity,request))});
     if(request.action==='legacy-pause')return output({ok:true,data:locked(()=>{const record=loadUser(identity.uid),alert=record.state.alerts.find(a=>a.workflow.id===request.id&&!a.test);if(!alert)throw new Error('Invalid alert.');disableAlert(record.state,alert.tokenHash,Date.now());persistUser(record);return {disabled:true};})});
     if(request.action==='account')return output({ok:true,data:accountData(loadUser(identity.uid))});

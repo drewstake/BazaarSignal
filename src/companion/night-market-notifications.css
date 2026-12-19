@@ -1,3 +1,23 @@
+.marked-order-list {
+  margin-bottom: 24px;
+}
+.marked-order-list a {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 16px;
+  border-top: 1px solid var(--line);
+  padding: 12px 0;
+  font-size: 14px;
+}
+.marked-order-list span {
+  color: #b8cee7;
+  font-variant-numeric: tabular-nums;
+}
+.marked-order-list span:last-child {
+  margin-left: auto;
+  color: #ffdb87;
+}
 .night-workspace .notifications-workspace,
 .night-workspace .night-notifications {
   min-width: 0;

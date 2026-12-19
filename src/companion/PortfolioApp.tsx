@@ -215,7 +215,7 @@ export default function PortfolioApp() {
               <LegacyDisable key={route.disable} token={route.disable} />
             ) : (
               <>
-                {route.view === "item" && <BazaarItemPage key={route.itemId} itemId={route.itemId} />}
+                {route.view === "item" && <BazaarItemPage key={route.itemId} itemId={route.itemId} user={user} />}
                 {route.view === "trending" && (
                   <Suspense fallback={<p role="status">Loading Trending…</p>}>
                     <TrendingPage />

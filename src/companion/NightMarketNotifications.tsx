@@ -10,11 +10,16 @@ import {
   Trash2,
 } from "lucide-react";
 import type { HoldingNotification } from "../../shared/companion/notifications";
+import type { User } from "firebase/auth";
+import { useOrderWatches } from "./order-watches";
+import { holdingCatalogItem } from "./holding-catalog";
+import { itemPageHash } from "./item-route";
 import type { Portfolio } from "../../shared/companion/portfolio";
 import { exact, formatCoinTarget, ItemArt, SkyIcon } from "./components";
 import "./night-market-notifications.css";
 
 type NotificationsProps = {
+  user: User;
   notifications: HoldingNotification[];
   portfolios: Portfolio[];
   baselines: Record<string, number | null>;
@@ -31,6 +36,7 @@ type NotificationsProps = {
 };
 
 export default function NightMarketNotifications({
+  user,
   notifications,
   portfolios,
   baselines,
@@ -42,6 +48,9 @@ export default function NightMarketNotifications({
   edit,
   change,
 }: NotificationsProps) {
+  const { data, error, retry } = useOrderWatches(user);
+  const orders = data?.watches ?? [];
+  const activeOrders = orders.filter(w => w.email && !w.clearedAt).length;
   const alerts = notifications.filter((notification) => !notification.deleted);
   const enabled = alerts.filter(
     (notification) =>
@@ -54,15 +63,15 @@ export default function NightMarketNotifications({
 
   return (
     <section className="night-notifications" aria-label="Holding notifications">
-      {(loading || alerts.length > 0) && <div className="notification-overview">
+      {(loading || alerts.length > 0 || activeOrders > 0) && <div className="notification-overview">
         <div className="notification-overview-item">
           <div className="notification-overview-icon">
             <SkyIcon name="alert-bell" size={30} />
           </div>
           <div>
             <span className="notification-overview-label">Alerts set</span>
-            <strong>{loading ? "—" : alerts.length}</strong>
-            <span>{loading ? "Loading…" : `${enabled} enabled`}</span>
+            <strong>{loading ? "—" : alerts.length + activeOrders}</strong>
+            <span>{loading ? "Loading…" : `${enabled + activeOrders} enabled`}</span>
           </div>
         </div>
         <a
@@ -98,14 +107,25 @@ export default function NightMarketNotifications({
         </div>
       </div>}
 
+      {error && <p className="muted">Marked orders unavailable. <button onClick={retry}>Retry marked orders</button></p>}
+      {orders.length > 0 && <section className="marked-order-list" aria-label="Marked orders">
+        <h3>Marked orders</h3>
+        {orders.map(w => (
+          <a key={w.revision} href={itemPageHash(w.itemId)}>
+            <strong>{holdingCatalogItem(w.itemId)?.name ?? w.itemId}</strong>
+            <span>{w.side === "buy" ? "Buy" : "Sell"} {exact(w.quantity)} @ {formatCoinTarget(w.price)} coins</span>
+            <span>{w.clearedAt ? "Possible fill" : !w.email ? "Marked only" : emailEnabled ? "Email on" : "Email off"}</span>
+          </a>
+        ))}
+      </section>}
       {!loading &&
         (alerts.length === 0 ? (
-          <div className="notification-empty">
+          !orders.length && <div className="notification-empty">
             <div className="notification-empty-icon">
               <SkyIcon name="alert-bell" size={68} />
             </div>
             <h3>No alerts yet</h3>
-            <p>Choose a holding in your portfolio to set a price alert.</p>
+            <p>Choose a holding to set a price alert or mark a price in an item’s order book.</p>
             <a className="notification-primary-link" href="#view=portfolios">
               Go to portfolio <ChevronRight size={16} aria-hidden="true" />
             </a>

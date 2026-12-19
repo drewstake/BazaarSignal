@@ -7,6 +7,8 @@ import { auth } from "../data";
 import { localWorkspace } from "../local-workspace";
 import { exact, formatCoinTarget, percent, ItemArt, SkyIcon } from "./components";
 import { fixtureMode } from "./api";
+import { itemPageHash } from "./item-route";
+import { holdingCatalogItem } from "./holding-catalog";
 import { portfolioMarket, reconcilePortfolioPrices, visiblePortfolioPresence } from "./portfolio-market";
 import { visiblePoll } from "./polling";
 import { useMarketPolicy } from "./use-market-policy";
@@ -468,6 +470,7 @@ export default function Workspace({
               },
             }}
             alerts={{
+              user,
               notifications,
               portfolios,
               baselines: notificationBaselines,
@@ -850,12 +853,13 @@ export default function Workspace({
                                   <th scope="row">
                                     <div className="holding-item">
                                       <ItemArt id={h.itemId} size="small" />
-                                      <span
-                                        className="holding-name"
-                                        title={h.name}
-                                      >
-                                        {h.name}
-                                      </span>
+                                      {h.kind === "bazaar" && holdingCatalogItem(h.itemId) ? (
+                                        <a className="holding-name" href={itemPageHash(h.itemId)} title={h.name}>
+                                          {h.name}
+                                        </a>
+                                      ) : (
+                                        <span className="holding-name" title={h.name}>{h.name}</span>
+                                      )}
                                       <span className="holding-market">
                                         {h.kind === "bazaar"
                                           ? "BZ"

@@ -27,6 +27,147 @@ async function createHolding(page: Page, id: string) {
   await expect(holding).toHaveCount(0);
 }
 
+test('an order alert stays with its price across refresh and can be removed when the price disappears', async ({page}, info) => {
+  const now = Date.parse('2026-10-27T13:05:00Z');
+  const usage = {mode:'normal', pollMs:900000, trialId:'paid-202610', expiresAt:Date.parse('2026-11-01T07:00:00Z')};
+  await page.clock.install({time:now});
+  await page.route('https://**', route => route.abort());
+  let watches: any[] = [];
+  await page.route('https://script.google.com/**', route => {
+    const r = route.request().postDataJSON();
+    expect(r.action).toBe('order-watch');
+    if (r.operation === 'save') {
+      expect(r).toMatchObject({itemId:'SUMMONING_EYE',side:'buy',price:20431,quantity:215040,email:true,revision:0});
+      watches = [{itemId:r.itemId, side:r.side, price:r.price, quantity:r.quantity,
+        email:true, revision:1, sampledAt:now, clearedAt:null}];
+    } else if (r.operation === 'delete') watches = [];
+    return route.fulfill({json:{ok:true, data:{watches,emailEnabled:false}}});
+  });
+  let calls = 0;
+  await page.route('**/api/companion/**', route => {
+    const level = {pricePerUnit:20431,amount:215040,orders:3};
+    const stamp = now + calls * 900000;
+    const bids = [
+      [level],
+      [{...level,pricePerUnit:20432}, {...level,amount:71680,orders:1}],
+      [{...level,pricePerUnit:20430}],
+    ][calls++];
+    return route.fulfill({json:{bazaar:[normalizeBazaar('SUMMONING_EYE',{
+      sell_summary:bids,buy_summary:[{...level,pricePerUnit:21000}],
+    },stamp,stamp)],listings:[],usage}});
+  });
+  await createHolding(page, `order-${info.project.name}-${Date.now()}`);
+  await page.getByRole('link',{name:'Summoning Eye',exact:true}).click();
+  await page.getByRole('button',{name:'Mark buy order at 20,431 coins'}).click();
+  const editor = page.getByRole('dialog');
+  const email = editor.getByRole('checkbox');
+  await expect(email).not.toBeChecked();
+  await email.check();
+  await editor.getByText('Mark as mine').click();
+  await expect(page.getByRole('link',{name:'Turn on email delivery in Settings'})).toBeVisible();
+  const mine = page.getByRole('table',{name:'Buy orders'}).locator('.is-mine');
+  await expect(mine).toContainText('215,040');
+  await page.clock.fastForward(13*60000);
+  await expect(mine).toContainText('71,680');
+  await page.clock.fastForward(15*60000);
+  await expect(mine).toHaveCount(0);
+  await page.getByRole('button',{name:/Buy 215,040 @ 20,431.*Level gone/}).click();
+  await editor.getByText('Unmark').click();
+  await expect(page.getByRole('region',{name:'My orders'})).toHaveCount(0);
+  expect(calls).toBe(3);
+});
+
+test('selects three ticket prices, adjusts a shared level and saves all alerts together', async ({page}, info) => {
+  const now = Date.parse('2026-10-27T13:05:00Z');
+  const usage = {mode:'normal', pollMs:900000, trialId:'paid-202610', expiresAt:Date.parse('2026-11-01T07:00:00Z')};
+  await page.clock.install({time:now});
+  await page.route('https://**', route => route.abort());
+  const bids = [
+    {pricePerUnit:20431.9, amount:71443, orders:1},
+    {pricePerUnit:20431.8, amount:71680, orders:1},
+    {pricePerUnit:20431.7, amount:71680, orders:2},
+  ];
+  const expected = bids.map((b, i) => ({
+    side:'buy', price:b.pricePerUnit, quantity:i === 2 ? 35000 : b.amount, revision:0,
+  }));
+  let watches: any[] = [];
+  const mutations: any[] = [];
+  await page.route('https://script.google.com/**', route => {
+    const r = route.request().postDataJSON();
+    if (r.operation !== 'list') {
+      mutations.push(r);
+      watches = expected.map((level, i) => ({
+        ...level, itemId:'JACOBS_TICKET', revision:i+1, email:true, sampledAt:now, clearedAt:null,
+      }));
+    }
+    return route.fulfill({json:{ok:true, data:{watches,emailEnabled:true}}});
+  });
+  let refresh = false;
+  await page.route('**/api/companion/**', route => {
+    const asks = [22469.7, 22469.8, 22469.9].map(pricePerUnit => ({pricePerUnit,amount:65,orders:1}));
+    const stamp = refresh ? now + 750000 : now;
+    return route.fulfill({json:{
+      bazaar:[normalizeBazaar('JACOBS_TICKET', {
+        sell_summary:bids, buy_summary:refresh ? asks.slice(1) : asks,
+      }, stamp, stamp)],listings:[],usage,
+    }});
+  });
+  await createHolding(page, `batch-${info.project.name}-${Date.now()}`);
+  await page.goto('/#view=item&item=JACOBS_TICKET');
+  const start = page.getByRole('button',{name:'Select orders'});
+  await start.click();
+  const review = page.getByRole('button',{name:'Review orders'});
+  await expect(review).toBeDisabled();
+  const buy = page.getByRole('table',{name:'Buy orders'});
+  await buy.getByRole('checkbox',{name:'Select buy order at 20,431.9 coins'}).check();
+  await buy.getByText('20,431.8').click();
+  await buy.getByText('20,431.7').click();
+  await expect(buy.locator('.is-picked')).toHaveCount(3);
+  await expect(page.getByText('3 selected')).toBeVisible();
+  await page.locator('.bazaar-search-book').screenshot({path:`.local/select-batch-${info.project.name}.png`});
+  await review.click();
+  const editor = page.getByRole('dialog',{name:'Review orders'});
+  await expect(editor).toContainText('214,803 items');
+  await expect(editor).toContainText('71,680 in 2 orders');
+  await editor.getByRole('button',{name:'Back'}).click();
+  await expect(buy.locator('.is-picked')).toHaveCount(3);
+  await review.click();
+  const quantity = editor.getByLabel('Your quantity for buy order at 20,431.7 coins');
+  const save = editor.getByRole('button',{name:'Mark 3 orders'});
+  await quantity.fill('71,681');
+  await expect(save).toBeDisabled();
+  await quantity.fill('17,500 * 2');
+  await expect(editor).toContainText('178,123 items');
+  const email = editor.getByRole('checkbox');
+  await expect(email).not.toBeChecked();
+  await email.check();
+  expect(mutations).toHaveLength(0);
+  expect(await editor.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
+  await editor.screenshot({path:`.local/review-batch-${info.project.name}.png`});
+  await save.click();
+  await expect(buy.locator('.is-mine')).toHaveCount(3);
+  await expect(page.getByRole('region',{name:'My orders'})).toContainText('Buy 35,000 @ 20,431.7');
+  expect(mutations).toMatchObject([{
+    action:'order-watch',operation:'save-many',itemId:'JACOBS_TICKET',email:true,levels:expected,
+  }]);
+  await start.click();
+  await expect(buy.getByRole('checkbox')).toHaveCount(0);
+  await page.getByRole('checkbox',{name:'Select sell offer at 22,469.7 coins'}).check();
+  await page.getByRole('checkbox',{name:'Select sell offer at 22,469.8 coins'}).check();
+  refresh = true;
+  await page.clock.fastForward(13*60000);
+  const removeMissing = page.getByRole('button',{name:'Remove missing prices'});
+  await expect(removeMissing).toBeVisible();
+  await expect(review).toBeDisabled();
+  await removeMissing.click();
+  await expect(page.getByRole('checkbox',{name:'Select sell offer at 22,469.8 coins'})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Select sell offer at 22,469.9 coins'})).not.toBeChecked();
+  await expect(review).toBeEnabled();
+  await page.getByRole('button',{name:'Cancel',exact:true}).click();
+  await expect(start).toBeVisible();
+  expect(mutations).toHaveLength(1);
+});
+
 for (const failure of ['hidden', 'network', 'timeout'] as const) {
   test(`portfolio recovers from ${failure} without reloading`, async ({ page }, info) => {
     const now = Date.parse('2026-10-27T13:05:00Z');

@@ -168,6 +168,12 @@ it("uses the production notification validator, saves atomically, and rejects st
       input: { ...request.input, baseline: "sample" },
     }),
   ).rejects.toThrow("paused");
+  const marker = {action:"order-watch",operation:"save",side:"buy",price:100,
+    quantity:5,itemId:"DIAMOND",email:false,revision:0};
+  const saved = await mutate(local, marker);
+  expect(saved).toMatchObject({watches:[{itemId:"DIAMOND",revision:1}]});
+  expect(await mutate(local, {...marker,operation:"list"})).toEqual(saved);
+  expect(await mutate(local, {...marker,operation:"delete",revision:1})).toMatchObject({watches:[]});
 });
 it("rejects foreign origins and unauthenticated access before reporting, and derives staleness from real report times", async () => {
   const verify = vi.fn(async (value: unknown) => {

@@ -13,6 +13,7 @@ The website returned HTTP 200 on October 30, 2026. That verifies the hosted page
 - **Notifications:** opt-in email when a price crosses an exact coin target or moves by a chosen percentage from average acquisition cost or a server-captured price. Settings support editing, pausing and deleting. Delivery requires a fresh sample, verified identity, enabled preferences and an operating backend. Saving a notification sends no email.
 - **Trending and Flip finder:** compare sell offers over 1, 6 or 24 hours. Filter historical discounts by period, minimum discount and lot size, then inspect comparable dips and recovery evidence.
 - **Public search and item pages:** a bundled catalog, shareable item links, sell offers and buy orders with up to 30 returned levels per side. Typing searches locally; selected items read the shared cache.
+- **[Marked orders](docs/features/portfolios.md#marked-orders)** let signed-in players open an item from Holdings, bookmark a buy or sell price and request one email when that level clears. The public book groups orders by price, so verify possible fills in-game.
 - **History:** daily closes from the archive, device-local item observations, and device-local portfolio value history. These are distinct datasets, not a complete trading ledger.
 
 Auction House support is retired. New Auction House holdings, collection, valuation and alerts are unavailable. Previously saved unsupported holdings remain readable and deletable; legacy records and disable links are preserved.

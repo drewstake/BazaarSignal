@@ -108,6 +108,69 @@ test.beforeEach(async ({ page }) => {
   await page.goto("/#view=portfolios");
 });
 
+test("Jacob's Ticket links to its book and keeps my marked buy level private", async ({ page }, info) => {
+  const stamp = Date.now() - 10000;
+  const item = normalizeBazaar("JACOBS_TICKET", {
+    buy_summary: [{ pricePerUnit: 22469.7, amount: 65, orders: 1 }],
+    sell_summary: [
+      { pricePerUnit: 20432.1, amount: 2, orders: 1 },
+      { pricePerUnit: 20431, amount: 215040, orders: 3 },
+    ],
+  }, stamp, stamp);
+  await page.evaluate(async item => {
+    const cache = await caches.open("bazaarsignal-public-market-v1");
+    await cache.put(`${location.origin}/api/companion/bazaar`,
+      new Response(JSON.stringify({ at: Date.now(), body: { items: [item] } })));
+  }, item);
+  let watches: any[] = [];
+  await page.route("https://script.google.com/**", route => {
+    const req = route.request().postDataJSON();
+    expect(req.action).toBe("order-watch");
+    if (req.operation === "save") {
+      expect(req).toMatchObject({ side: "buy", price: 20431, quantity: 215040, itemId: item.id, email: false });
+      watches = [{ itemId: item.id, side: req.side, price: req.price, quantity: req.quantity,
+        revision: 1, email: false, clearedAt: null, sampledAt: null }];
+    } else if (req.operation === "delete") {
+      expect(req.revision).toBe(1);
+      watches = [];
+    }
+    return route.fulfill({ json: { ok: true, data: { watches, emailEnabled: false } } });
+  });
+  await signIn(page, `tickets-${info.project.name}-${Date.now()}`);
+  await create(page, "Tickets");
+  await add(page, item.id, "215040", "20431");
+  const link = page.getByRole("link", { name: "Jacob's Ticket", exact: true });
+  await expect(link).toHaveAttribute("href", "#view=item&item=JACOBS_TICKET");
+  await link.click();
+  await expect(page).toHaveURL(/#view=item&item=JACOBS_TICKET$/);
+  const bids = page.getByRole("table", { name: "Buy orders" });
+  await bids.getByRole("button", { name: "Mark buy order at 20,431 coins" }).click();
+  const dialog = page.getByRole("dialog", { name: "My buy order" });
+  await expect(dialog.getByLabel("Your quantity")).toHaveValue("215,040");
+  await expect(dialog.getByRole("checkbox")).toBeDisabled(); // Paused emulator.
+  await dialog.getByLabel("Your quantity").fill("71,680 * 4");
+  await dialog.getByText("Mark as mine").click();
+  await expect(dialog.getByRole("alert")).toContainText("215,040");
+  await dialog.getByLabel("Your quantity").fill("71,680 × 3");
+  await expect(dialog).toContainText("215,040 items in total");
+  await noOverflow(page);
+  await page.screenshot({path: `.local/mark-order-${info.project.name}.png`});
+  await dialog.getByText("Mark as mine").click();
+  await expect(bids.locator(".is-mine")).toContainText("20,431");
+  await page.reload();
+  await expect(page.getByRole("region", {name:"My orders"})).toContainText("Buy 215,040 @ 20,431");
+  await noOverflow(page);
+  await page.screenshot({path: `.local/marked-order-${info.project.name}.png`, fullPage:true});
+  await page.getByRole("link", {name:"Settings", exact:true}).click();
+  await page.getByRole("region", {name:"Marked orders"}).getByRole("link").click();
+  await bids.getByRole("button", {name: "Manage my buy order at 20,431 coins"}).click();
+  await dialog.getByText("Unmark").click();
+  await expect(bids.locator(".is-mine")).toHaveCount(0);
+  await expect(page.getByRole("region", {name:"My orders"})).toHaveCount(0);
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(bids.getByRole("button")).toHaveCount(0);
+});
+
 test("header search reuses portfolio data and preserves holdings and navigation", async ({ page }, info) => {
   const marketRequests: string[] = [];
   page.on('request', request => { if (request.url().includes('/api/companion/')) marketRequests.push(request.url()); });

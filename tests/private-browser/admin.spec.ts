@@ -178,6 +178,10 @@ test("Admin reuses the daily report until due and shows overdue measurements aft
   let calls = 0;
   await page.clock.install({time: start});
   await page.route("**/macros/s/portfolio-emulator/exec", (route) => {
+    if (route.request().postDataJSON().action === "order-watch") {
+      expect(route.request().postDataJSON().operation).toBe("list");
+      return route.fulfill({json:{ok:true,data:{watches:[],emailEnabled:false}}});
+    }
     expect(route.request().postDataJSON().action).toBe("admin-report");
     calls++;
     return route.fulfill({ json: { ok: true, data: snapshot } });
@@ -226,6 +230,8 @@ test("Admin reuses the daily report until due and shows overdue measurements aft
 test("Settings legacy links select the corresponding section and unsubscribe stays explicit", async ({
   page,
 }, info) => {
+  await page.route("**/macros/s/portfolio-emulator/exec", route =>
+    route.fulfill({json:{ok:true,data:{watches:[],emailEnabled:false}}}));
   await page.goto("/#view=notifications");
   await signIn(page, `settings-${info.project.name}@example.test`);
   await expect(page).toHaveURL(/#view=settings&section=notifications$/);

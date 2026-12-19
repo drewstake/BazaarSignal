@@ -18,6 +18,9 @@ import {
 import { PORTFOLIO_EVALUATION_ENABLED } from "../shared/companion/portfolio-policy";
 import { EMAIL_DELIVERY_ENABLED } from '../shared/automation-policy';
 import type { BazaarItem } from "../shared/companion/types";
+import {
+  orderEvidence, sameLevel, type MarkedLevel, type OrderWatch, type OrderWatchList,
+} from "../shared/companion/order-watch";
 import { itemArtwork } from "../shared/companion/item-artwork";
 import { deliver, emptyState, type Mail, type State } from "./core";
 import {
@@ -124,6 +127,9 @@ function listNotifications(
 interface Ledger {
   state: State;
   crossings: Record<string, CrossingState>;
+  watches?: OrderWatch[];
+  orderRevision?: number;
+  orderAdmissions?: number[];
 }
 function loadLedger(uid: string, readDocument = readDoc) {
   const d = readDocument(`portfolioDelivery/${uid}`);
@@ -138,6 +144,8 @@ export interface PriceEvidence {
   bazaar: BazaarItem[];
   listings: unknown[];
   fixture?: boolean;
+  stale?: boolean;
+  error?: string | null;
 }
 const evidence = (assets: string[] = []): PriceEvidence => {
   if (!PORTFOLIO_EVALUATION_ENABLED && !(typeof PropertiesService !== 'undefined' && marketServiceActive(PropertiesService.getScriptProperties().getProperty('MARKET_OPERATING_MODE'))))
@@ -168,18 +176,155 @@ export interface NotificationPersistence {
   loadControl: typeof loadControl;
   commit: typeof commit;
 }
+const notificationStorage = { readDoc, firestore, loadUser, loadControl, commit };
+const watching = (w: OrderWatch) => w.email && w.clearedAt === null;
+const pending = (m: Mail) => m.status === "queued" || m.status === "sending";
+function orderWork(ledger: Ledger) {
+  return ledger.watches?.some(watching) || ledger.state.mail.some((m) => m.order && pending(m));
+}
+function checkCapacity(
+  all: HoldingNotification[],
+  ledger: Ledger,
+  legacy: State,
+  enabled: boolean,
+  creating: boolean,
+  excludeId?: string,
+) {
+  const watches = ledger.watches ?? [];
+  if (
+    enabled &&
+    all.filter((n) => !n.deleted && n.enabled && n.id !== excludeId).length +
+      watches.filter(watching).length +
+      legacy.alerts.filter((a) => !a.workflow.paused && a.workflow.stage !== "completed").length >=
+      20
+  )
+    throw new Error("You can have at most 20 active alerts across your account.");
+  if (creating && all.length + watches.length + legacy.alerts.length >= 100)
+    throw new Error("The 100 stored-alert limit for your account is reached.");
+}
+function admitAlert(
+  all: HoldingNotification[],
+  ledger: Ledger,
+  legacy: State,
+  control: ReturnType<typeof loadControl>,
+  now: number,
+) {
+  const timestamps = [...all.map((n) => n.createdAt), ...(ledger.orderAdmissions ?? [])];
+  checkAdmission(
+    control.state,
+    {
+      ...legacy,
+      alerts: [
+        ...legacy.alerts,
+        ...timestamps.map(
+          (createdAt) => ({ test: false, workflow: { createdAt } }) as State["alerts"][number],
+        ),
+      ],
+    },
+    now,
+  );
+  control.state.admissions++;
+}
+
+/** Private markers share the account ledger and the existing worker, even
+ * when a pending buy has no matching holding. Never expose the outbox. */
+export function orderWatchRequest(
+  identity: { uid: string },
+  request: any,
+  now = Date.now(),
+  readPrices = evidence,
+  persistence: NotificationPersistence = notificationStorage,
+): OrderWatchList {
+  const { uid } = identity;
+  const { value: ledger, version } = loadLedger(uid, persistence.readDoc);
+  const watches = ledger.watches ?? [];
+  const emailEnabled =
+    read(`users/${uid}/portfolioPreferences/main`, persistence.readDoc).data?.emailEnabled === true;
+  if (request.operation === "list") return { watches, emailEnabled };
+  const { operation, itemId, email } = request;
+  const batch = operation === "save-many";
+  const levels: MarkedLevel[] = batch ? request.levels : [request];
+  if (!["save", "save-many", "delete"].includes(operation) || !validId(itemId) ||
+      !Array.isArray(levels) || !levels.length || levels.length > 60)
+    throw new Error("Invalid order level.");
+  const changes = levels.map((level) => {
+    if (!level || !["buy", "sell"].includes(level.side) ||
+        !Number.isFinite(level.price) || level.price <= 0 ||
+        !Number.isSafeInteger(level.revision) || level.revision < 0)
+      throw new Error("Invalid order level.");
+    const { side, price, quantity, revision } = level;
+    if (operation !== "delete" &&
+        (!Number.isSafeInteger(quantity) || quantity <= 0 || typeof email !== "boolean"))
+      throw new Error("Invalid order quantity or email preference.");
+    const target = { itemId, side, price };
+    const current = watches.find((w) => sameLevel(w, target));
+    if ((current?.revision ?? 0) !== revision || (!current && operation === "delete") ||
+        (batch && current && !current.clearedAt))
+      throw new Error("Notification changed elsewhere. Reload saved data.");
+    return { target, quantity, current };
+  });
+  if (new Set(changes.map(({ target }) => target.side + target.price)).size !== levels.length)
+    throw new Error("Invalid order level. Select each price only once.");
+  ledger.watches = watches.filter((w) => !changes.some(({ current }) => w === current));
+  const all = listNotifications(uid, persistence.firestore);
+  const writes = [];
+  if (operation !== "delete") {
+    const legacy = persistence.loadUser(uid).state;
+    let control: ReturnType<typeof loadControl> | undefined;
+    let prices: PriceEvidence | undefined;
+    // Stage all changes against one ledger and one book. A failed level commits nothing.
+    for (const { target, quantity, current } of changes) {
+      checkCapacity(all, ledger, legacy, email, true);
+      if (email && !(current && watching(current))) {
+        control ??= persistence.loadControl();
+        admitAlert(all, ledger, legacy, control, now);
+        ledger.orderAdmissions = [...(ledger.orderAdmissions ?? []).filter((t) => t > now - 86400_000), now];
+      }
+      let sampledAt = null;
+      if (email) {
+        prices ??= readPrices([`bz_${itemId}`]);
+        const sample = orderEvidence(prices, target, now, true);
+        if (!sample || sample.amount < quantity)
+          throw new Error(
+            `Market data: This quantity is no longer visible at ${target.price} coins. Check the latest order book.`,
+          );
+        sampledAt = sample.sampledAt;
+      }
+      ledger.orderRevision = (ledger.orderRevision ?? 0) + 1;
+      ledger.watches.push({
+        ...target,
+        quantity,
+        email,
+        revision: ledger.orderRevision,
+        sampledAt,
+        clearedAt: null,
+      });
+    }
+    if (control) writes.push(jsonWrite("backend/worker", control.state, control.version));
+  }
+  for (const m of ledger.state.mail) {
+    const order = m.order;
+    if (order && pending(m) && changes.some(({ target }) => sameLevel(order, target))) {
+      m.status = "cancelled";
+      m.leaseUntil = 0;
+    }
+  }
+  const subscriber = persistence.readDoc(`portfolioSubscribers/${uid}`);
+  const active = orderWork(ledger) || all.some((n) => n.enabled && !n.deleted);
+  persistence.commit([
+    jsonWrite(`portfolioDelivery/${uid}`, ledger, version),
+    write(`portfolioSubscribers/${uid}`, { active }, subscriber?.updateTime ?? null),
+    ...writes,
+  ]);
+  return { watches: ledger.watches, emailEnabled };
+}
+
 export function portfolioNotificationRequest(
   identity: { uid: string; email: string },
   request: any,
   now = Date.now(),
   readPrices = evidence,
-  persistence: NotificationPersistence = {
-    readDoc,
-    firestore,
-    loadUser,
-    loadControl,
-    commit,
-  },
+  persistence: NotificationPersistence = notificationStorage,
 ): HoldingNotification {
   const readSaved = (path: string) => read(path, persistence.readDoc);
   const { uid } = identity,
@@ -219,32 +364,9 @@ export function portfolioNotificationRequest(
     control = persistence.loadControl();
   const enabled =
     request.operation === "save" || request.operation === "resume";
-  if (
-    enabled &&
-    all.filter((n) => !n.deleted && n.enabled && n.id !== id).length +
-      legacy.state.alerts.filter(
-        (a) => !a.workflow.paused && a.workflow.stage !== "completed",
-      ).length >=
-      20
-  )
-    throw new Error(
-      "You can have at most 20 active alerts across legacy and portfolio notifications.",
-    );
-  if (!current && all.length + legacy.state.alerts.length >= 100)
-    throw new Error("The 100 stored-alert limit for your account is reached.");
-  if (!current) {
-    const admission = {
-      ...legacy.state,
-      alerts: [
-        ...legacy.state.alerts,
-        ...all.map(
-          (n) => ({ test: false, workflow: { createdAt: n.createdAt } }) as any,
-        ),
-      ],
-    };
-    checkAdmission(control.state, admission, now);
-    control.state.admissions++;
-  }
+  const ledger = loadLedger(uid, persistence.readDoc);
+  checkCapacity(all, ledger.value, legacy.state, enabled, !current, id);
+  if (!current) admitAlert(all, ledger.value, legacy.state, control, now);
   // Explicit edits use the current portfolio basis. Pause/resume preserves the
   // source and any captured baseline of an existing notification.
   const source = request.operation === "save"
@@ -287,7 +409,6 @@ export function portfolioNotificationRequest(
     createdAt: current?.createdAt ?? now,
     updatedAt: now,
   };
-  const ledger = loadLedger(uid, persistence.readDoc);
   cancelPending(ledger.value, id);
   ledger.value.crossings[id] = {
     ...blankCrossing(),
@@ -299,7 +420,7 @@ export function portfolioNotificationRequest(
     jsonWrite(`portfolioDelivery/${uid}`, ledger.value, ledger.version),
     write(
       `portfolioSubscribers/${uid}`,
-      { active: [next, ...all.filter(n => n.id !== id)].some(n => n.enabled && !n.deleted) },
+      { active: orderWork(ledger.value) || [next, ...all.filter(n => n.id !== id)].some(n => n.enabled && !n.deleted) },
       subscriber?.updateTime ?? null,
     ),
     ...(p.document ? [verify(p.document)] : []),
@@ -355,38 +476,7 @@ export function queueCrossings(
   );
   ledger.crossings[n.id] = result.state;
   for (const {id, ...quote} of result.events) {
-    if (ledger.state.mail.some((m) => m.id === id)) continue;
-    ledger.state.alerts.push({
-      recipient: "",
-      tokenHash: "",
-      fingerprint: id,
-      test: false,
-      workflow: {
-        id,
-        itemId: h.itemId,
-        itemName: h.name,
-        quantity: h.quantity,
-        buyTarget: 0,
-        sellTarget: 0,
-        stage: "completed",
-        paused: false,
-        channels: ["email"],
-        generation: 0,
-        revision: 0,
-        purchaseCost: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    ledger.state.mail.push({
-      id,
-      alertId: id,
-      kind: "portfolio",
-      status: "queued",
-      attempts: 0,
-      nextAttempt: now,
-      leaseUntil: 0,
-      error: null,
+    queueEvent(ledger, id, h, now, {
       portfolio: {
         notificationId: n.id,
         revision: n.revision,
@@ -398,6 +488,87 @@ export function queueCrossings(
     });
   }
 }
+function queueEvent(
+  ledger: Ledger,
+  id: string,
+  h: Pick<Holding, "itemId" | "name" | "quantity">,
+  now: number,
+  event: { portfolio: NonNullable<Mail["portfolio"]> } | { order: OrderWatch },
+) {
+  if (ledger.state.mail.some((m) => m.id === id)) return;
+  ledger.state.alerts.push({
+    recipient: "",
+    tokenHash: "",
+    fingerprint: id,
+    test: false,
+    workflow: {
+      id,
+      itemId: h.itemId,
+      itemName: h.name,
+      quantity: h.quantity,
+      buyTarget: 0,
+      sellTarget: 0,
+      stage: "completed",
+      paused: false,
+      channels: ["email"],
+      generation: 0,
+      revision: 0,
+      purchaseCost: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  ledger.state.mail.push({
+    id,
+    alertId: id,
+    kind: "order" in event ? "order" : "portfolio",
+    status: "queued",
+    attempts: 0,
+    nextAttempt: now,
+    leaseUntil: 0,
+    error: null,
+    ...event,
+  });
+}
+function checkOrders(ledger: Ledger, prices: PriceEvidence | null, now: number, emailEnabled: boolean) {
+  if (!emailEnabled) {
+    for (const m of ledger.state.mail)
+      if (m.order && pending(m)) {
+        m.status = "cancelled";
+        m.leaseUntil = 0;
+      }
+    return;
+  }
+  for (const w of ledger.watches ?? []) {
+    if (!watching(w) || ledger.state.mail.length >= 250) continue;
+    const sample = orderEvidence(prices, w, now);
+    if (!sample || w.sampledAt === null || sample.sampledAt <= w.sampledAt) continue;
+    w.sampledAt = sample.sampledAt;
+    if (sample.amount > 0) continue;
+    // Persist completion atomically with the outbox. A reused price cannot
+    // rearm this marker, even when the previous receipt has expired.
+    w.clearedAt = sample.sampledAt;
+    queueEvent(ledger, `order:${w.revision}`, { ...w, name: sample.name || w.itemId }, now, {
+      order: { ...w },
+    });
+  }
+}
+function orderMailText(w: OrderWatch, name: string) {
+  const item = name.replace(/[\r\n\t]+/g, " ").trim();
+  const side = w.side === "buy" ? "buy order" : "sell offer";
+  const price = w.price.toLocaleString("en-US", { maximumSignificantDigits: 21 });
+  const when = Utilities.formatDate(new Date(w.clearedAt!), "America/New_York", "MMM d 'at' h:mm a z");
+  return {
+    subject: `Possible fill for your ${item} ${side}`,
+    body: [
+      `You marked ${w.quantity.toLocaleString("en-US")} × ${item} at ${price} coins each.`,
+      `The ${side} level was gone from the Bazaar snapshot on ${when}.`,
+      "A cancellation can look like a fill. Check your orders in SkyBlock to confirm.",
+      `\nView the order book and manage this marker at https://bazaarsignal.web.app/#view=item&item=${encodeURIComponent(w.itemId)}`,
+    ].join("\n"),
+  };
+}
+
 export function portfolioMailText(mail: Mail, name: string) {
   const e = mail.portfolio!;
   const item = name.replace(/[\r\n\t]+/g, " ").trim();
@@ -539,21 +710,25 @@ function processPortfolioNotifications(users: string[], started: number, pricesF
   const result = { processed: 0, failed: 0, attempted: [] as string[], paused: false };
   let prices: PriceEvidence | null = null;
   const configurations = new Map<string, HoldingNotification[]>();
+  const ledgers = new Map<string, ReturnType<typeof loadLedger>>();
   for (const uid of users) {
     if (Date.now() - started > 40000) return result;
     try {
-      configurations.set(uid, listNotifications(uid));
+      const saved = listNotifications(uid);
+      ledgers.set(uid, loadLedger(uid));
+      configurations.set(uid, saved);
     } catch {
       /* Account failure does not block peers. */
     }
   }
   const assets = [
-    ...new Set(
-      [...configurations.values()]
-        .flat()
+    ...new Set([
+      ...[...configurations.values()].flat()
         .filter((n) => n.enabled && !n.deleted)
         .map((n) => n.holdingId),
-    ),
+      ...[...ledgers.values()].flatMap(({ value }) =>
+        (value.watches ?? []).filter(watching).map(w => `bz_${w.itemId}`)),
+    ]),
   ];
   if (Date.now() - started > 40000) return result;
   // At most 100 keys per page; identical bundles are reused within this pass.
@@ -571,10 +746,11 @@ function processPortfolioNotifications(users: string[], started: number, pricesF
     try {
       const notifications = configurations.get(uid);
       if (!notifications) { result.failed++; continue; }
-      const ledger = loadLedger(uid),
+      const ledger = ledgers.get(uid)!,
         prefs = read(`users/${uid}/portfolioPreferences/main`),
         emailEnabled = prefs.data?.emailEnabled === true;
       const preconditions: any[] = [];
+      checkOrders(ledger.value, prices, Date.now(), emailEnabled);
       // Reuse each parent only within this evaluation pass. The irreversible
       // delivery path below still rechecks every cancellation boundary freshly.
       const portfolios = new Map<string, ReturnType<typeof read>>();
@@ -655,25 +831,31 @@ function processPortfolioNotifications(users: string[], started: number, pricesF
         forget: (id) => props.deleteProperty(prefix + id),
         send: (mail, alert, setStage) => {
           setStage('Eligibility check');
-          const e = mail.portfolio!,
-            n = read(notificationPath(uid, e.notificationId)).data,
-            p = read(`users/${uid}/portfolios/${e.portfolioId}`).data,
-            h = read(holdingPath(uid, e.portfolioId, e.holdingId)).data;
-          // Recheck all cancellation boundaries immediately before the irreversible send.
-          if (
-            !n ||
-            n.deleted ||
-            !n.enabled ||
-            n.revision !== e.revision ||
-            !p ||
-            p.deleted ||
-            !h ||
-            h.deleted ||
-            (n.baseline === "acquisition" &&
-              h.revision !== e.holdingRevision) ||
-            read(`users/${uid}/portfolioPreferences/main`).data
-              ?.emailEnabled !== true
-          )
+          if (mail.order) {
+            const current = loadLedger(uid).value.watches?.find(w => w.revision === mail.order!.revision);
+            if (!current?.email || !current.clearedAt || !sameLevel(current, mail.order))
+              throw new Error("Delivery no longer eligible.");
+          } else {
+            const e = mail.portfolio!,
+              n = read(notificationPath(uid, e.notificationId)).data,
+              p = read(`users/${uid}/portfolios/${e.portfolioId}`).data,
+              h = read(holdingPath(uid, e.portfolioId, e.holdingId)).data;
+            // Recheck all cancellation boundaries immediately before the irreversible send.
+            if (
+              !n ||
+              n.deleted ||
+              !n.enabled ||
+              n.revision !== e.revision ||
+              !p ||
+              p.deleted ||
+              !h ||
+              h.deleted ||
+              (n.baseline === "acquisition" &&
+                h.revision !== e.holdingRevision)
+            )
+              throw new Error("Delivery no longer eligible.");
+          }
+          if (read(`users/${uid}/portfolioPreferences/main`).data?.emailEnabled !== true)
             throw new Error("Delivery no longer eligible.");
           setStage('Firebase recipient lookup');
           const recipient = verifiedRecipient(uid);
@@ -681,7 +863,9 @@ function processPortfolioNotifications(users: string[], started: number, pricesF
           setStage('Eligibility check');
           if(!EMAIL_DELIVERY_ENABLED && !marketServiceActive(props.getProperty('MARKET_OPERATING_MODE')))throw new Error('Email delivery remains paused');
           setStage('Message preparation');
-          const text = portfolioMailText(mail, alert.workflow.itemName);
+          const text = mail.order
+            ? orderMailText(mail.order, alert.workflow.itemName)
+            : portfolioMailText(mail, alert.workflow.itemName);
           setStage('MailApp.sendEmail');
           MailApp.sendEmail({
             to: recipient,
@@ -711,11 +895,11 @@ function processPortfolioNotifications(users: string[], started: number, pricesF
       // deliver() durably saves each state transition itself. Only pruning
       // changes anything here; an unchanged final write consumes quota twice.
       if (ledger.value.state.mail.length !== mailCount || ledger.value.state.alerts.length !== alertCount) save();
-      if (!notifications.some(n => n.enabled && !n.deleted)) {
+      if (!orderWork(ledger.value) && !notifications.some(n => n.enabled && !n.deleted)) {
         const subscriber = readDoc(`portfolioSubscribers/${uid}`);
         // Recheck after reading the subscriber version: an edit during this
         // pass may have re-enabled it. Later edits are fenced by this CAS.
-        if (subscriber && !listNotifications(uid).some(n => n.enabled && !n.deleted))
+        if (subscriber && !listNotifications(uid).some(n => n.enabled && !n.deleted) && !orderWork(loadLedger(uid).value))
           commit([write(`portfolioSubscribers/${uid}`, { active: false }, subscriber.updateTime)]);
       }
       result.processed++;

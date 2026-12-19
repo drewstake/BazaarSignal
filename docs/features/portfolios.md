@@ -16,6 +16,18 @@ Totals retain all acquisition costs but calculate gains from priced holdings and
 
 Implementation: [`portfolio.ts`](../../shared/companion/portfolio.ts), [`positions.ts`](../../shared/companion/positions.ts), [`portfolio-store.ts`](../../src/companion/portfolio-store.ts), [`portfolio-value-history.ts`](../../src/companion/portfolio-value-history.ts).
 
+## Marked orders
+
+Select a Bazaar holding name to open its item page. While signed in, use the bookmark in the **Mine** column beside a buy order or sell offer. Enter your quantity as a total or a multiplication such as `71,680 × 3`. The marker follows the item, side and price across snapshots. **My orders** lets you edit or remove it even after it leaves the visible book. **Settings → Alerts** links to every marked item.
+
+For several prices on the same item, choose **Select orders**, tap the unmarked rows, then choose **Review orders**. Each quantity starts at the visible total for that price. If other players share the price, enter only your portion. Check the combined quantity and choose **Mark 3 orders** for a three-price selection. All selected rows save together. **Back** returns to the selection and **Cancel** clears it. If a price leaves the book, use **Remove missing prices** to keep the rest.
+
+The optional email checkbox applies to the whole selection. Each price can trigger one email independently and uses one of the five new alerts available per hour across your account. You can mark more prices with email off. If a limit is reached or the server can no longer verify an alert quantity, the entire batch stays unsaved.
+
+Markers belong to your account and are independent of your holdings. Marking a pending order or receiving an alert leaves your portfolio unchanged. To request a one-time email, check the box on the marker and enable **Settings → Account & email → Email alerts**. The server checks the price and quantity in the current scheduled snapshot when you enable the alert.
+
+The worker checks fresh books about every 15 minutes. It looks for a later snapshot where the level is absent and a lower bid or higher ask is visible, or the market explicitly reports zero orders on that side. Smaller quantities and prices pushed beyond the visible depth do not trigger an email. Other players may share your price. New orders can hide fills between checks, and cancellations can also clear a level. Verify the result in SkyBlock.
+
 ## Price notifications
 
 Users opt in to email and choose upper or lower targets in coins per item, or percentage changes relative to average acquisition cost or a server-captured eligible sample. Saving the settings sends no message. The first eligible observation establishes the starting state. A later observation that reaches or crosses the target can queue delivery. Staying beyond the target does not repeatedly notify. Returning inside rearms that direction. New settings use the best ask. Older bid-based settings keep their basis until explicitly edited.

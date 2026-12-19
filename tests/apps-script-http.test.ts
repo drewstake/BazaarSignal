@@ -58,6 +58,16 @@ function seedLegacy(uid=ADMIN_UID,recipient=email) {
   docs.set(`alertLinks/${hash}`,{fields:{uid:{stringValue:uid},alertId:{stringValue:input.requestId}}});
 }
 describe('portfolio-release HTTP boundaries and legacy preservation',()=>{
+  it('returns only the verified user’s markers and email preference without sending mail',()=>{
+    expect(doPost(req({action:'order-watch',operation:'list'})).ok).toBe(false);
+    const watches=[{itemId:'JACOBS_TICKET',side:'buy',price:20431,quantity:215040,revision:1,email:false,sampledAt:null,clearedAt:null}];
+    put(`portfolioDelivery/${ADMIN_UID}`,{state:emptyState(ADMIN_UID),crossings:{},watches});
+    const read=()=>doPost(req({action:'order-watch',operation:'list',uid:ADMIN_UID,idToken:token()}));
+    expect(read()).toEqual({ok:true,data:{watches,emailEnabled:false}});
+    asUser('other','other@example.test');
+    expect(read().data.watches).toEqual([]);
+    expect(sends).toBe(0);
+  });
   it('does not expose clock dispatch or force refresh through HTTP, even to the owner',()=>{
     asUser('owner','drewstake3@gmail.com');
     for(const action of ['scheduledAdminDailyTick','admin-refresh','admin-collect']) {

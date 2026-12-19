@@ -7,7 +7,7 @@ import { PAID_PILOT_INTERVAL } from "../../shared/paid-pilot";
 import type { Level } from "../../shared/model";
 import { fixtureMode, marketRequest, marketUrl } from "./api";
 import { holdingCatalogItem } from "./holding-catalog";
-import { pollingDirective } from "./polling";
+import { marketPolicySnapshot, pollingDirective } from "./polling";
 import { localPreviewMarketRead } from "./local-market-preview";
 import { savedBazaarBook, type SavedBazaarBook } from "./request-cache";
 
@@ -179,6 +179,6 @@ export function searchDetailStale(
       !isValidSample(detail.item.observedAt, now) ||
       !isValidSample(detail.item.upstreamAt, now) ||
       !isFresh(detail.item.upstreamAt, detail.item.observedAt) ||
-      now - detail.item.upstreamAt >= Math.max(PAID_PILOT_INTERVAL, pollingDirective().pollMs) + MARKET_READ_OFFSET)
+      now - detail.item.upstreamAt >= Math.max(PAID_PILOT_INTERVAL, marketPolicySnapshot().pollMs) + MARKET_READ_OFFSET)
   );
 }

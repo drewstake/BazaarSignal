@@ -10,6 +10,7 @@ export interface BackendRequest {
     | "update"
     | "disable"
     | "portfolio-notification"
+    | "order-watch"
     | "legacy-pause"
     | "admin-report"
     | "admin-history"

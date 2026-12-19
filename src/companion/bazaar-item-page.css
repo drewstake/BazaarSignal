@@ -195,6 +195,44 @@
 .bazaar-search-book-heading .bazaar-search-caption {
   margin: 0;
 }
+.with-markers .bazaar-search-book-heading {
+  align-items: center;
+  row-gap: 6px;
+}
+.night-workspace main .bazaar-search-book button.select-orders,
+.night-workspace main .order-selection button {
+  padding: 6px 10px;
+  min-height: 34px;
+  font-size: 12px;
+}
+.night-workspace main .bazaar-search-book button.select-orders {
+  margin-left: auto;
+  color: #97ffd0;
+  border-color: #44846f;
+}
+.order-selection {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 6px 8px;
+  margin-top: 6px;
+  background: #102b3d;
+  border: 1px solid #356b73;
+  border-radius: 3px;
+  box-shadow: 0 4px 12px #0004;
+}
+.order-selection strong {
+  margin-right: auto;
+  color: #97ffd0;
+}
+.order-selection span {
+  flex-basis: 100%;
+  color: #ffd27d;
+}
 .bazaar-search-book-columns {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -264,6 +302,138 @@
   color: #fff4cc;
   font-weight: 700;
 }
+.bazaar-search-book.with-markers :is(th, td):first-child {
+  width: 37%;
+}
+.bazaar-search-book.with-markers :is(th, td):last-child {
+  width: 48px;
+  text-align: center;
+}
+.night-workspace main .bazaar-search-book button.mark-order {
+  min-height: 26px;
+  width: 100%;
+  padding: 2px;
+  color: #a4bdd2;
+  box-shadow: none;
+  background: transparent;
+  border: 0;
+}
+.night-workspace main .bazaar-search-book button.mark-order:hover:not(:disabled),
+.bazaar-search-book tbody tr.is-mine,
+.bazaar-search-book tbody tr.is-mine:hover {
+  background-color: #493720;
+  color: #ffdb87;
+}
+.bazaar-search-book tbody tr.is-mine {
+  box-shadow: inset 3px 0 #ffd27d;
+  font-weight: bold;
+}
+.night-workspace main .bazaar-search-book tr.is-mine button.mark-order {
+  color: #ffdb87;
+}
+.bazaar-search-book tr.can-pick {
+  cursor: pointer;
+}
+.bazaar-search-book tbody tr.is-picked,
+.bazaar-search-book tbody tr.is-picked:hover {
+  color: #adffdb;
+  background-color: #124438;
+  box-shadow: inset 3px 0 #7bffc0;
+}
+.night-workspace .bazaar-search-book tr.can-pick input {
+  width: 17px;
+  height: 17px;
+  min-height: 0;
+  margin: 5px 0;
+  vertical-align: middle;
+  accent-color: #7bffc0;
+  cursor: pointer;
+  scroll-margin-top: 60px;
+}
+.order-markers,
+.order-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin: 10px 0;
+}
+.night-workspace main .order-markers button {
+  padding: 6px 10px;
+  min-height: 32px;
+  font-size: 12px;
+  color: #ffdb87;
+  border-color: #816336;
+  background: #392e20;
+}
+.order-identity {
+  margin: 14px 0 6px;
+  font-size: 16px;
+}
+.order-identity span {
+  margin-left: auto;
+  color: #ffdb87;
+}
+.order-identity .item-art {
+  margin: 0;
+  width: 36px;
+  height: 36px;
+}
+.order-marker p {
+  color: #bbcee6;
+  line-height: 1.5;
+}
+.order-marker p.bazaar-search-error {
+  color: #ffd27d;
+}
+.order-marker .quantity-hint {
+  margin: -10px 0 20px;
+  font-size: 12px;
+}
+.order-marker .check {
+  margin-bottom: 6px;
+}
+.order-marker .actions .danger {
+  margin-right: auto;
+}
+.order-quantities {
+  margin: 12px 0 16px;
+  max-height: 36dvh;
+  overflow-y: auto;
+  font-variant-numeric: tabular-nums;
+}
+.order-quantities > :is(div, label) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 42%;
+  gap: 8px;
+  align-items: center;
+  margin: 0;
+  padding: 7px 4px;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid #28485e;
+}
+.order-quantities > div {
+  padding-top: 0;
+  color: #adc2df;
+  font-size: 12px;
+}
+.order-quantities small {
+  display: block;
+  margin-top: 2px;
+  font-size: 11px;
+  font-weight: 400;
+}
+.order-quantities input {
+  width: 100%;
+  min-width: 0;
+  padding: 6px 8px;
+}
+.night-workspace .order-quantities input[aria-invalid="true"] {
+  border-color: #ffac9d;
+}
+.night-workspace .order-quantities label:has([aria-invalid="true"]) small {
+  color: #ffac9d;
+}
 @media (min-width: 701px) {
   .night-workspace.item-view .market-tabs {
     width: auto;
@@ -275,6 +445,26 @@
   }
 }
 @media (max-width: 700px) {
+  .with-markers .bazaar-search-book-heading .bazaar-search-caption {
+    order: 1;
+    flex-basis: 100%;
+  }
+  .night-workspace .bazaar-search-book tr.can-pick input {
+    margin: 9px 0;
+  }
+  .night-workspace .workspace-dialog.order-marker {
+    padding: 16px;
+  }
+  .bazaar-search-book.with-markers .bazaar-search-book-columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+  .night-workspace main .bazaar-search-book button.mark-order {
+    min-height: 34px;
+  }
+  .bazaar-search-book.with-markers td:first-child {
+    padding-left: 8px;
+  }
   .night-workspace.item-view .market-header {
     padding: 0 10px;
   }

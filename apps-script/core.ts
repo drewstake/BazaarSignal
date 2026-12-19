@@ -2,14 +2,16 @@ import { evaluate, isFresh, isValidSample, parseBook } from '../shared/market';
 import { newPriceAlert, validatePriceAlert } from '../shared/price-alert';
 import type { Book, PriceAlertInput, ProductPrice, Workflow } from '../shared/model';
 import type { CrossingQuote } from '../shared/companion/notifications';
+import type { OrderWatch } from '../shared/companion/order-watch';
 
 export type DeliveryState = 'queued' | 'sending' | 'sent' | 'failed' | 'cancelled';
 export interface Mail {
-  id: string; alertId: string; kind: 'confirmation' | 'target' | 'portfolio';
+  id: string; alertId: string; kind: 'confirmation' | 'target' | 'portfolio' | 'order';
   status: DeliveryState; attempts: number; nextAttempt: number;
   sentAt?: number; leaseUntil: number; error: string | null;
   quote?: { side: 'buy'|'sell'; unit: number; total: number; timestamp: number };
   portfolio?: CrossingQuote & { notificationId:string; revision:number; holdingRevision:number; portfolioId:string; holdingId:string };
+  order?: OrderWatch;
 }
 export interface RecordAlert {
   workflow: Workflow; fingerprint: string; tokenHash: string;

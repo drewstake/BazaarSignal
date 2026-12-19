@@ -494,6 +494,14 @@
   width: 24px;
   height: 24px;
 }
+.night-workspace .holding-item a.holding-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  text-decoration-color: #7bffc060;
+}
+.night-workspace .holding-item a.holding-name:hover {
+  text-decoration-color: currentColor;
+}
 .night-workspace .holding-actions {
   display: flex;
   justify-content: flex-end;

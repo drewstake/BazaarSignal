@@ -5,6 +5,7 @@ import { emptyState, publicState } from "../apps-script/core";
 import { DOCUMENT } from "../apps-script/store";
 import {
   notificationKey,
+  orderWatchRequest,
   portfolioNotificationRequest,
   type NotificationPersistence,
 } from "../apps-script/portfolio-backend";
@@ -97,12 +98,14 @@ export function localNotificationService(network = localFirestore) {
   let pending = Promise.resolve();
   return (identity: Identity, request: any) => {
     const work = pending.then(async () => {
-      const { uid } = identity,
-        id = notificationKey(request.portfolioId, request.holdingId);
+      const { uid } = identity;
+      const order = request.action === "order-watch";
       const paths = [
-        `users/${uid}/portfolioNotifications/${id}`,
-        `users/${uid}/portfolios/${request.portfolioId}`,
-        `users/${uid}/portfolios/${request.portfolioId}/holdings/${request.holdingId}`,
+        ...(order ? [`users/${uid}/portfolioPreferences/main`] : [
+          `users/${uid}/portfolioNotifications/${notificationKey(request.portfolioId, request.holdingId)}`,
+          `users/${uid}/portfolios/${request.portfolioId}`,
+          `users/${uid}/portfolios/${request.portfolioId}/holdings/${request.holdingId}`,
+        ]),
         `portfolioDelivery/${uid}`,
         `portfolioSubscribers/${uid}`,
         `backendUsers/${uid}`,
@@ -162,13 +165,10 @@ export function localNotificationService(network = localFirestore) {
           return {};
         },
       };
-      const result = portfolioNotificationRequest(
-        identity,
-        request,
-        now,
-        undefined,
-        persistence,
-      );
+      const result = order
+        ? orderWatchRequest(identity, request, now, undefined, persistence)
+        : portfolioNotificationRequest(identity, request, now, undefined, persistence);
+      if (order && request.operation === "list") return result;
       if (!writes) throw new Error("Missing local mutation.");
       await network(":commit", "POST", { writes });
       return result;
@@ -254,7 +254,7 @@ export function localWorkspaceHandler(
         if(!authorizedOwner(identity.claims,Date.now()))return send(403,{ok:false,error:'Admin: owner access required.'});
         return send(200,{ok:true,data:await (options.adminReport??readLocalAdmin)(request.action==='admin-history')});
       }
-      if (request.action === "portfolio-notification")
+      if (request.action === "portfolio-notification" || request.action === "order-watch")
         return send(200, { ok: true, data: await mutate(identity, request) });
       if (request.action === "account") {
         const saved = await storage(`/backendUsers/${identity.uid}`);

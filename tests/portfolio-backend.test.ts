@@ -44,11 +44,9 @@ vi.mock("../apps-script/store", async (original) => ({
   loadUser: () => ({ state: storage.legacy }),
   loadControl: () => ({
     state: { admissions: storage.admissions },
-    version: null,
+    version: storage.docs.get("backend/worker")?.updateTime ?? null,
   }),
-  checkAdmission: (c: any) => {
-    if (c.admissions >= 40) throw new Error("Free alert capacity is full");
-  },
+  checkAdmission: (await original<typeof import("../apps-script/store")>()).checkAdmission,
   jsonWrite: (path: string, value: any, version: string | null) => ({
     update: {
       name: `projects/test/databases/(default)/documents/${path}`,
@@ -105,6 +103,7 @@ vi.mock("../apps-script/store", async (original) => ({
 import {
   decodeFields,
   notificationKey,
+  orderWatchRequest,
   portfolioMailText,
   portfolioNotificationRequest,
   runPortfolioNotifications,
@@ -216,6 +215,225 @@ function workerSample(price: number, stamp: number) {
     listings: [],
   };
 }
+const mark = {
+  operation: "save",
+  itemId: "JACOBS_TICKET",
+  side: "buy",
+  price: 20431,
+  quantity: 215040,
+  revision: 0,
+  email: true,
+};
+function tickets(offset: number, price = 20431, amount = 215040) {
+  const stamp = now + offset;
+  vi.setSystemTime(stamp + 10);
+  const item = normalizeBazaar(
+    "JACOBS_TICKET",
+    {
+      buy_summary: [{ pricePerUnit: 22469.7, amount: 65, orders: 1 }],
+      sell_summary: [{ pricePerUnit: price, amount, orders: 3 }],
+    },
+    stamp,
+    stamp,
+    { name: "Jacob's Ticket" },
+  );
+  storage.prices = { bazaar: [item], listings: [] };
+  return item;
+}
+const batch = {
+  operation: "save-many", itemId: mark.itemId, email: true,
+  levels: [20431.9, 20431.8, 20431.7].map((price, i) => ({
+    side: "buy", price, quantity: [71443, 71680, 35000][i], revision: 0,
+  })),
+};
+function ticketBook() {
+  tickets(0).bids = batch.levels.map(({ price }, i) => ({
+    pricePerUnit: price, amount: i ? 71680 : 71443, orders: i === 2 ? 2 : 1,
+  }));
+}
+it("marks three distinct prices in one commit, checks one book, and alerts per price", () => {
+  seed("users/alice/portfolioPreferences/main", { emailEnabled: true });
+  ticketBook();
+  const { watches } = orderWatchRequest(identity, batch);
+  expect(watches).toMatchObject(batch.levels.map((level, i) => ({
+    ...level, revision: i + 1, itemId: mark.itemId, sampledAt: now, email: true,
+  })));
+  expect(storage.commits).toHaveLength(1);
+  expect(storage.commits[0]).toHaveLength(3);
+  expect(storage.priceReads).toBe(1);
+  expect(storage.admissions).toBe(3);
+  const send = (globalThis as any).MailApp.sendEmail;
+  expect(send).not.toHaveBeenCalled();
+  tickets(900000, 20431.8, 71680);
+  runPortfolioNotifications(Date.now());
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0].body).toContain("71,443 × Jacob's Ticket at 20,431.9");
+  tickets(1800000, 20431.6);
+  runPortfolioNotifications(Date.now());
+  expect(send).toHaveBeenCalledTimes(3);
+  expect(send.mock.calls[2][0].body).toContain("35,000 × Jacob's Ticket at 20,431.7");
+  expect(orderWatchRequest(identity, { operation: "list" }).watches.map((w) => w.clearedAt))
+    .toEqual([now + 900000, now + 1800000, now + 1800000]);
+});
+it("rejects a whole batch on invalid input, insufficient depth or exhausted alert capacity", () => {
+  ticketBook();
+  const last = batch.levels[2];
+  for (const levels of [null, {}, [], [null], Array(61).fill(last), [...batch.levels, last],
+    [{ ...last, price: -1 }], [{ ...last, revision: 1 }], [{ ...last, side: "ask" }],
+    [...batch.levels.slice(0, 2), { ...last, quantity: 71681 }]]) {
+    expect(() => orderWatchRequest(identity, { ...batch, levels })).toThrow();
+  }
+  storage.admissions = 39;
+  expect(() => orderWatchRequest(identity, batch)).toThrow("capacity");
+  expect(storage.admissions).toBe(39);
+  expect(storage.commits).toHaveLength(0);
+  expect(orderWatchRequest(identity, { operation: "list" }).watches).toEqual([]);
+});
+it("marks both sides without mail and protects existing markers from a stale batch", () => {
+  const levels = [batch.levels[0], { ...batch.levels[0], side: "sell" }];
+  const saved = orderWatchRequest(identity, { ...batch, levels, email: false });
+  expect(saved.watches).toHaveLength(2);
+  expect(() => orderWatchRequest(identity, { ...batch, email: false })).toThrow("changed elsewhere");
+  expect(() => orderWatchRequest(identity, { ...batch, levels: saved.watches })).toThrow("changed elsewhere");
+  expect(orderWatchRequest(identity, { operation: "list" })).toEqual(saved);
+  expect(storage.commits).toHaveLength(1);
+  expect(storage.priceReads).toBe(0);
+  expect(storage.admissions).toBe(0);
+});
+it("counts each selected price toward the hourly limit without admitting partial batches", () => {
+  ticketBook();
+  const saved = orderWatchRequest(identity, batch);
+  const levels = [20431.6, 20431.5, 20431.4].map((price) => ({ ...batch.levels[0], price }));
+  ticketBook();
+  storage.prices.bazaar[0].bids = levels.map(({price}) => ({pricePerUnit:price,amount:71680,orders:1}));
+  expect(() => orderWatchRequest(identity, { ...batch, levels })).toThrow("5 alerts per hour");
+  expect(orderWatchRequest(identity, { operation: "list" })).toEqual(saved);
+  expect(storage.admissions).toBe(3);
+  expect(storage.commits).toHaveLength(1);
+  expect(orderWatchRequest(identity, { ...batch, levels, email:false }).watches).toHaveLength(6);
+  expect(storage.admissions).toBe(3);
+});
+it("marks a level without mail or a holding, isolates users and rejects stale edits", () => {
+  const data = orderWatchRequest(identity, { ...mark, email: false, uid: "bob" });
+  expect(data.watches).toMatchObject([{ revision: 1, email: false, quantity: 215040 }]);
+  expect(storage.priceReads).toBe(0);
+  expect(orderWatchRequest({ uid: "bob" }, { operation: "list" }).watches).toEqual([]);
+  expect(orderWatchRequest(identity, { operation: "list" })).toEqual(data);
+  expect(() => orderWatchRequest(identity, mark)).toThrow("changed elsewhere");
+  expect(runPortfolioNotifications(now)).toMatchObject({ processed: 0 });
+  expect(orderWatchRequest(identity, { ...mark, operation: "delete", revision: 1 }).watches).toEqual([]);
+  expect(orderWatchRequest(identity, { ...mark, email: false }).watches[0].revision).toBe(2);
+  expect(() => orderWatchRequest(identity, { ...mark, revision: 1, operation: "delete" })).toThrow(
+    "changed elsewhere",
+  );
+});
+it("only arms mail for a matching server level, never trusting browser evidence", () => {
+  tickets(0);
+  for (const override of [
+    { side: "sell" },
+    { quantity: 215041 },
+    { side: "instant" },
+    { price: 20432 },
+    { price: 0 },
+    { quantity: 1.5 },
+    { itemId: "OTHER" },
+    { itemId: "../../foo" },
+    { email: "yes" },
+  ])
+    expect(() => orderWatchRequest(identity, { ...mark, ...override })).toThrow();
+  for (const extra of [{ fixture: true }, { error: "unavailable" }, { stale: true }])
+    expect(() => orderWatchRequest(identity, mark, now, () => ({ ...storage.prices, ...extra }))).toThrow();
+  expect(() => orderWatchRequest(identity, mark, now + 18 * 60000)).toThrow();
+  expect(storage.commits).toHaveLength(0);
+});
+it("emails a single possible buy fill after a new, fresh, in-range disappearance", () => {
+  seed("users/alice/portfolioPreferences/main", { emailEnabled: true });
+  tickets(0);
+  const saved = orderWatchRequest(
+    identity,
+    { ...mark, sampledAt: 999, recipient: "other@example.test" },
+    now + 600000,
+  );
+  expect(saved.watches[0].sampledAt).toBe(now);
+  const send = (globalThis as any).MailApp.sendEmail;
+  const run = () => runPortfolioNotifications(Date.now());
+  tickets(0, 20430);
+  run(); // Same stamp.
+  tickets(900000, 20431, 71680);
+  run(); // Shrinking level.
+  tickets(1800000, 20435);
+  run(); // Could be beyond visible depth.
+  tickets(2700000, 20430);
+  storage.prices.fixture = true;
+  run();
+  tickets(3600000, 20429);
+  vi.setSystemTime(now + 3900000);
+  run();
+  tickets(4500000, 20430);
+  storage.prices.error = "unavailable";
+  run();
+  expect(send).not.toHaveBeenCalled();
+  tickets(5400000, 20430);
+  run();
+  expect(orderWatchRequest(identity, { operation: "list" }).watches[0].clearedAt).toBe(now + 5400000);
+  expect(run()).toMatchObject({ processed: 0 });
+  expect(send).toHaveBeenCalledTimes(1);
+  expect(send.mock.calls[0][0]).toMatchObject({
+    subject: "Possible fill for your Jacob's Ticket buy order",
+    to: "current@example.test",
+  });
+  expect(send.mock.calls[0][0].body).toContain("215,040 × Jacob's Ticket at 20,431");
+  expect(send.mock.calls[0][0].body).toContain("cancellation");
+  expect(send.mock.calls[0][0].body).toContain("#view=item&item=JACOBS_TICKET");
+});
+it("keeps mark-only orders and disabled email preferences out of the outbox", () => {
+  tickets(0);
+  orderWatchRequest(identity, mark);
+  orderWatchRequest(identity, { ...mark, side: "sell", price: 22469.7, quantity: 65, email: false });
+  tickets(900000, 20430).asks[0].pricePerUnit = 22500;
+  runPortfolioNotifications(Date.now());
+  expect((globalThis as any).MailApp.sendEmail).not.toHaveBeenCalled();
+  const ledger = JSON.parse(storage.docs.get("portfolioDelivery/alice").fields.json.stringValue);
+  expect(ledger.state.mail).toHaveLength(0);
+  expect(ledger.watches).toHaveLength(2);
+});
+it("counts active order alerts together with price alerts and releases capacity on removal", () => {
+  tickets(0);
+  orderWatchRequest(identity, mark);
+  storage.legacy.alerts = Array.from({ length: 19 }, () => ({
+    workflow: { stage: "watching_sell", paused: false },
+  })) as any;
+  expect(() => portfolioNotificationRequest(identity, request())).toThrow("20 active");
+  orderWatchRequest(identity, { ...mark, operation: "delete", revision: 1 });
+  expect(portfolioNotificationRequest(identity, request()).enabled).toBe(true);
+  expect(() => orderWatchRequest(identity, mark)).toThrow("20 active");
+});
+it.each(["delete", "disable", "retry"])(
+  "handles %s for a quota-deferred sell order and preserves price alerts",
+  (mode) => {
+    seed("users/alice/portfolioPreferences/main", { emailEnabled: true });
+    tickets(0);
+    const sell = { ...mark, side: "sell", price: 22469.7, quantity: 65 };
+    orderWatchRequest(identity, sell);
+    portfolioNotificationRequest(identity, request());
+    portfolioNotificationRequest(identity, request("pause", 1));
+    storage.quota = 0;
+    tickets(900000).asks[0].pricePerUnit = 22470;
+    expect(runPortfolioNotifications(Date.now())).toMatchObject({ processed: 1 });
+    const send = (globalThis as any).MailApp.sendEmail;
+    expect(send).not.toHaveBeenCalled();
+    if (mode === "delete") orderWatchRequest(identity, { ...sell, revision: 1, operation: "delete" });
+    if (mode === "disable") seed("users/alice/portfolioPreferences/main", { emailEnabled: false });
+    storage.quota = 100;
+    tickets(5400000);
+    runPortfolioNotifications(Date.now());
+    runPortfolioNotifications(Date.now());
+    expect(send).toHaveBeenCalledTimes(mode === "retry" ? 1 : 0);
+    if (mode === "retry") expect(send.mock.calls[0][0].subject).toContain("sell offer");
+    expect(decodeFields(storage.docs.get(path).fields).revision).toBe(2);
+  },
+);
+
 it("saves coin targets without a current quote and emails each fresh crossing once", () => {
   const readPrices = vi.fn(() => { throw Error("No current quote"); });
   const input = {baseline:"fixed", up:110.25, down:90.75};

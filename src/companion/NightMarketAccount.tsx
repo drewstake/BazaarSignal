@@ -57,7 +57,7 @@ export default function NightMarketAccount({
           </span>
           <input
             type="checkbox"
-            aria-label="Allow email for my holding notifications"
+            aria-label="Allow email for my holding notifications and marked orders"
             aria-describedby={paused ? "account-email-help" : undefined}
             checked={emailEnabled}
             disabled={disabled}

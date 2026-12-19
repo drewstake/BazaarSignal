@@ -8,6 +8,7 @@ Personal account examples in narrative documents use placeholders. Original mach
 
 ## Records
 
+- [Holding links and possible fill alerts — December 12, 2026](ORDER-MARKERS-2026-12-12.md)
 - [Timeout recovery repair — November 14, 2026](TIMEOUT-RECOVERY-2026-11-14.md)
 - [Admin reporting repair — November 10, 2026](ADMIN-REPORT-REPAIR-2026-11-10.md)
 - [Continuous service restoration and budget removal — November 7, 2026](../operations/continuous-market.md)

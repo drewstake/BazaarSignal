@@ -1,4 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
+import type { User } from "firebase/auth";
+import { localWorkspace } from "../local-workspace";
 import { ArrowLeft, Copy } from "lucide-react";
 import { SampleTime } from "../SampleTime";
 import { exact, ItemArt } from "./components";
@@ -18,7 +20,7 @@ import BazaarPriceChart from "./BazaarPriceChart";
 import "./bazaar-item-page.css";
 import { useVisibleNow } from './use-visible-now';
 
-export default function BazaarItemPage({ itemId }: { itemId: string }) {
+export default function BazaarItemPage({ itemId, user }: { itemId: string; user: User | null }) {
   const item = holdingCatalogItem(itemId);
   const [detail, setDetail] = useState<SearchMarketDetail | null>(null);
   const now = useVisibleNow(30_000, !!item);
@@ -186,7 +188,13 @@ export default function BazaarItemPage({ itemId }: { itemId: string }) {
           )}
           <div className="bazaar-item-analysis">
             <BazaarPriceChart key={itemId} itemId={itemId} detail={detail} now={now} />
-            {detail.item && <SearchOrderBook asks={detail.item.asks} bids={detail.item.bids} />}
+            {(detail.item || user) && <SearchOrderBook
+              key={`${item.id}:${user?.uid ?? "public"}`}
+              user={user}
+              item={item}
+              book={detail.item}
+              allowEmail={!!detail.item && !detail.fixture && !detail.localSnapshot && !localWorkspace && !paused && !stale}
+            />}
           </div>
         </>
       )}
