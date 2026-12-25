@@ -47,8 +47,10 @@ const paidRuntime = createPaidRuntime({
     report: data => console.info(JSON.stringify(data))},session),
   shutdown: () => stopTrialInfrastructure({project,token,additionalJobs:[HISTORY_JOB]}),
   history: {
-    capture: (session, collector) => new CloudPriceHistory({project, token, publishFlipAverages:continuous,
+    capture: (session, collector) => new CloudPriceHistory({project, token, publishFlipAverages:continuous, recoverCloses:continuous,
       npcPriceChanges: () => collector.npcPriceChanges()},session).capture(Date.now,session.network()),
+    recover: (session, collector, day, at) => new CloudPriceHistory({project, token, publishFlipAverages:true, recoverCloses:true,
+      npcPriceChanges: () => collector.npcPriceChanges()},session).recover(day, at),
     flipAverages: (session, at) => new CloudPriceHistory({project,token},session).flipAverages(at),
     item: (session,item) => new CloudPriceHistory({project,token},session).item(item,Date.now(),continuous ? null : Date.parse(process.env.MARKET_LIVE_END ?? '')),
   },

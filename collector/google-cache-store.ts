@@ -95,11 +95,15 @@ export class GoogleCacheStore implements CacheStore {
     const fencedBook = this.inlineSmallSnapshots && key === 'control' &&
       payload?.key === 'bazaar' && expected !== null && expected !== value;
     let uncertainBook = false;
+    const continuousBook = fencedBook && this.recordTrends;
+    // Reuse only the immutable payload. Recheck control, lease and trend
+    // baselines on every attempt, including after an ambiguous response.
+    const prepared: { encoded?: string } = {};
     for (let attempt = 0; ; attempt++) {
       this.retries.assertOpen?.();
       let committed: boolean;
       try {
-        committed = await this.commitOnce(key, expected, value, payload);
+        committed = await this.commitOnce(key, expected, value, payload, prepared);
       } catch (error) {
         const { code, message } = error as { code?: number; message?: string };
         const unavailable = fencedBook && isFirestoreUnavailable(error);
@@ -110,8 +114,9 @@ export class GoogleCacheStore implements CacheStore {
           if (durable !== expected) return false;
         }
         const retryable = unavailable || ((code === 8 || code === 429) && !/quota/i.test(message ?? ''));
-        const retry = retryable && attempt < 2;
-        const delayMs = retry ? Math.floor(1000 * 2 ** attempt * (1 + (this.retries.random ?? Math.random)())) : 0;
+        const retry = retryable && attempt < (continuousBook ? 3 : 2);
+        const jitter = (this.retries.random ?? Math.random);
+        const delayMs = retry ? Math.floor(1000 * 2 ** attempt * ((continuousBook ? 2 : 1) + jitter())) : 0;
         this.retries.report?.({ event: retry ? 'firestore_retry' : 'firestore_operation_failed',
           severity: retry ? 'WARNING' : 'ERROR', operation: 'commit', key, attempt: attempt + 1,
           at: Date.now(), ...(retry ? { delayMs } : {}), ...errorDiagnostic(error) });
@@ -128,7 +133,8 @@ export class GoogleCacheStore implements CacheStore {
     key: string,
     expected: string | null,
     value: string,
-    payload?: { key: string; value: string },
+    payload: { key: string; value: string } | undefined,
+    prepared: { encoded?: string },
   ) {
     if (key === "auctions" || payload?.key === "auctions") throw new Error("Auction snapshots are retired");
     if (snapshotKeys.has(key)) throw new Error("Snapshots require atomic publication");
@@ -159,7 +165,7 @@ export class GoogleCacheStore implements CacheStore {
         if (this.inlineSmallSnapshots && inlineSnapshotLimits[payload.key]) {
           // Oversize fails closed, preserving the last snapshot. Never fall back
           // to an unreserved Storage upload. Control and payload share one CAS.
-          const encoded = encodeInlineSnapshot(payload.key, payload.value);
+          const encoded = prepared.encoded ??= encodeInlineSnapshot(payload.key, payload.value);
           if (this.recordTrends && payload.key === 'bazaar') {
             const ref = (id: string) => this.db.collection(this.collection).doc(id);
             const updates = await trendPublication(JSON.parse(payload.value), async keys =>

@@ -4,8 +4,39 @@ import { createPaidRuntime, PAID_BUDGET_KEY } from '../collector/paid-budget';
 import { trialGoogleStore } from '../collector/trial-google';
 import { paidRuntimeFixture, snapshotFixture, fixtureTime, fixtureEnd } from './support/paid-runtime-fixture';
 import { emptyJob } from '../collector/coordinator';
+import { historyDay } from '../shared/daily-price-history';
 
 afterEach(() => vi.useRealTimers());
+
+it('isolates recovery failures from live publication and retries only on later admitted slots', async () => {
+  let time = Date.parse('2027-01-01T05:15:02Z');
+  const f = paidRuntimeFixture(snapshotFixture('previous', time - 900000, 1), false, true);
+  f.setNow(time);
+  for (const job of ['catalog','election']) f.control.jobs[job] = {...emptyJob(), nextAt: time+86400000};
+  f.f.seed('control', JSON.stringify(f.control));
+  const report = vi.fn(), shutdown = vi.fn(), recover = vi.fn()
+    .mockRejectedValueOnce(Error('History storage HTTP 503')).mockResolvedValue({items:1});
+  const runtime = createPaidRuntime({
+    continuous:true, expiresAt:0, now:()=>time, shutdown, report,
+    network:async()=>Response.json({success:true,lastUpdated:time,products:{ITEM_0:{buy_summary:[],sell_summary:[]}}}),
+    store: session=>trialGoogleStore({...f.f.config,inlineSmallSnapshots:true,recordTrends:true},session),
+    history:{capture:vi.fn(),item:vi.fn(),recover},
+  });
+  await runtime.collect('first');
+  await runtime.collect('first');
+  expect(recover).toHaveBeenCalledTimes(1);
+  expect(recover.mock.calls[0][2]).toBe(historyDay(time)-1);
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({event:'daily_recovery_failed'}));
+  expect(JSON.parse(f.f.read('control')!).jobs.bazaar.upstreamAt).toBe(time);
+  for (const id of ['second','third']) {
+    time += 900000;
+    f.setNow(time);
+    await runtime.collect(id);
+  }
+  expect(recover).toHaveBeenCalledTimes(2);
+  expect(report).toHaveBeenCalledWith(expect.objectContaining({event:'daily_history_recovered'}));
+  expect(shutdown).not.toHaveBeenCalled();
+});
 
 const unavailable = () => Response.json({ error: { status: 'UNAVAILABLE',
   message: 'The service is temporarily unavailable. Please retry with exponential backoff.' } }, { status: 503 });
@@ -15,7 +46,8 @@ it.each([
   ['after commit', 1],
   ['late commit', 2],
   ['failed verification', 1],
-  ['persistent outage', 3],
+  ['recovered fourth attempt', 4],
+  ['persistent outage', 4],
 ] as const)('handles a Firestore 503 during scheduled Bazaar publication (%s)', async (scenario, expectedAttempts) => {
     const previousAt = fixtureTime - 900000;
     const f = paidRuntimeFixture(snapshotFixture('previous', previousAt, 1), false, true);
@@ -31,7 +63,7 @@ it.each([
       }
       if (body.writes?.some((w: any) => w.update.name.endsWith('/bazaar'))) {
         publications++;
-        if (scenario === 'persistent outage') return unavailable();
+        if (scenario === 'persistent outage' || (scenario === 'recovered fourth attempt' && publications < 4)) return unavailable();
         if (publications === 1) {
           if (scenario === 'late commit') delayedCommit = () => f.f.network(url, init);
           if (scenario === 'after commit' || scenario === 'failed verification') await f.f.network(url, init);
@@ -62,7 +94,7 @@ it.each([
     expect(JSON.parse(f.f.read('control')!).jobs.bazaar.upstreamAt).toBe(prices.body.bazaar[0].upstreamAt);
     expect(upstream).toHaveBeenCalledTimes(1);
     expect(shutdown).not.toHaveBeenCalled();
-  }, 15000);
+  }, 30000);
 
 it('only treats identified Firestore unavailability as temporary', () => {
   expect(isTransientFirestoreFailure({ service: 'firestore', code: 503 })).toBe(true);

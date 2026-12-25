@@ -9,6 +9,9 @@ import {
   isHistoryJob,
 } from "../collector/cloud-price-history";
 import { historyDay, historyDayStart } from "../shared/daily-price-history";
+import { recoveryDay, closeSlots, lastTrendClose } from "../collector/close-recovery";
+import { trendSampleKey } from "../collector/trending";
+import { encodeInlineSnapshot } from "../collector/inline-snapshot";
 import {
   paidEnvelope,
   createPaidRuntime,
@@ -94,6 +97,95 @@ function recoveryFixture() {
   const config = { ...fake.config, wait: async () => {} };
   return { ...fake, config, fetcher, session, expire: () => { time += 80000; } };
 }
+it("resumes a partial close from the staged sample after midnight, once, with depth and no refetch", async () => {
+  const f = recoveryFixture(), actual = f.network.getMockImplementation()!;
+  const config = {...f.config, recoverCloses: true, publishFlipAverages: true};
+  const upstream = vi.fn(f.fetcher);
+  let reject = true;
+  f.network.mockImplementation(async (url, init) => {
+    if (reject && JSON.parse(init.body).writes?.[0].update.name.endsWith("/year-2026-4"))
+      return Response.json({}, {status: 429});
+    return actual(url, init);
+  });
+  await expect(new CloudPriceHistory(config).capture(() => now, upstream)).rejects.toThrow("429");
+  expect(f.docs.has("pending-close")).toBe(true);
+  reject = false;
+  const at = historyDayStart(day + 1) + 900000;
+  const saved = await new CloudPriceHistory(config).recover(day, at);
+  expect(saved).toMatchObject({source:"pending-close", at:now, items:100, closing:true});
+  const writes = f.counts.writes;
+  expect(await new CloudPriceHistory(config).recover(day, at + 1800000)).toBeNull();
+  expect(f.counts.writes).toBe(writes);
+  expect(upstream).toHaveBeenCalledTimes(1);
+  for (let i=0; i<100; i++) {
+    const id = "ITEM_" + i;
+    const shard = decodeHistory(f.docs.get(historyDocument(2026, historyShard(id)))!.packed);
+    expect(shard.items[id]).toEqual([[day, now, 12, 11, "bazaarsignal"]]);
+    expect(shard.lots[id]).toEqual([[day, now, 12, 11, 0]]);
+  }
+  expect(decodeHistory(f.docs.get("meta")!.packed).lastError).toBeNull();
+});
+
+it("retries full eight-document reads and successive temporary failures", async () => {
+  const f = recoveryFixture(), actual = f.network.getMockImplementation()!;
+  let reads = 0;
+  f.network.mockImplementation(async (url, init) => {
+    if (JSON.parse(init.body).documents?.length === 8 && ++reads <= 2)
+      return Response.json({}, {status: 503});
+    return actual(url, init);
+  });
+  await new CloudPriceHistory({...f.config, recoverCloses:true}).capture(() => now, f.fetcher);
+  expect(reads).toBe(6);
+});
+
+it("uses only authentic prior-day prices when no staged close survived", async () => {
+  const f = recoveryFixture(), actual = f.network.getMockImplementation()!;
+  const at = historyDayStart(day + 1);
+  const [midnight, previous, older] = closeSlots(day);
+  const pack = (slot:number, time:number) => encodeInlineSnapshot("trend-sample",
+    JSON.stringify({slot, at:time, quotes:[["ITEM_0",12,null]]}));
+  const samples = new Map([[midnight,pack(midnight,at+1)], [previous,pack(previous,at-901000)],
+    [older,pack(older-97,at-1800000)]]);
+  expect(lastTrendClose(day,samples)?.at).toBe(at-901000);
+  samples.set(midnight,pack(midnight,at-5000));
+  f.network.mockImplementation(async (url,init) => {
+    const docs = JSON.parse(init.body).documents as string[] | undefined;
+    if (!docs?.[0]?.includes("/marketCache/")) return actual(url,init);
+    return Response.json(docs.map(name => {
+      const slot = closeSlots(day).find(s=>name.endsWith("/"+trendSampleKey(s)))!;
+      return {found:{name,fields:{value:{stringValue:samples.get(slot)}}}};
+    }).reverse());
+  });
+  const api = new CloudPriceHistory({...f.config, recoverCloses:true});
+  expect(await api.recover(day, at+900000)).toMatchObject({source:"trend-sample",at:at-5000});
+  expect((await api.item("ITEM_0",at+900000,null)).points).toEqual([[day,at-5000,12,null,"bazaarsignal"]]);
+});
+
+it("leaves gaps for missing or wrong-day evidence and never substitutes today's market", async () => {
+  const f = recoveryFixture();
+  f.docs.set("pending-close", {update:"old",packed:encodeHistory({version:1,at:now-86400000,quotes:[["ITEM_0",2,3]]})});
+  const api = new CloudPriceHistory({...f.config, recoverCloses:true});
+  await expect(api.recover(day,now+900000)).rejects.toThrow("No retained observation");
+  await expect(api.recover(day-1,now+900000)).rejects.toThrow("yesterday");
+  expect(f.counts.writes).toBe(0);
+});
+
+it("a late daily job cannot mask yesterday's missing close with a post-midnight sample", async () => {
+  const f = recoveryFixture(), at = historyDayStart(day + 1) + 20000;
+  const api = new CloudPriceHistory({...f.config,recoverCloses:true});
+  const late = async () => Response.json({...await (await f.fetcher()).json(), lastUpdated:at});
+  await expect(api.capture(()=>at, late)).rejects.toThrow("late provisional");
+  expect(decodeHistory(f.docs.get("meta")!.packed).lastSuccess.at).toBe(now - 86400000);
+  expect(f.docs.has("pending-close")).toBe(false);
+});
+
+it("checks just four existing quarter-hour slots across the fixed EST year boundary", () => {
+  const start = Date.parse("2027-01-01T05:00:00Z");
+  const slots = Array.from({length:96}, (_,i)=>recoveryDay(start+i*900000+53000));
+  expect(slots.flatMap((v,i)=>v===undefined ? [] : [i])).toEqual([1,3,9,49]);
+  expect(slots[1]).toBe(historyDay(start-1));
+});
+
 it("publishes rolling flip averages from the daily close and withholds that day until it ends", async () => {
   const f = recoveryFixture();
   const id = "ITEM_0", doc = historyDocument(2026, historyShard(id));

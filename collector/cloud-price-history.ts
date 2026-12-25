@@ -3,6 +3,7 @@ import { gzipSync, gunzipSync } from "node:zlib";
 import { setTimeout as delay } from "node:timers/promises";
 import {
   historyDay,
+  historyDayStart,
   historyDayLabel,
   validHistoryItem,
   type DailyPrice,
@@ -11,7 +12,8 @@ import {
 import { historyDownload } from "./history-download";
 import { dailyReducer } from "./history-sources";
 import { executeDepth, normalizeBazaar } from "../shared/companion/bazaar";
-import { liquidMarket } from "./trending";
+import { liquidMarket, trendSampleKey } from "./trending";
+import { closeSlots, lastTrendClose, validClose, type CloseSample } from "./close-recovery";
 import { parseBook } from "../shared/market";
 import { TrialStopped, type TrialSession, type Counters } from "./trial";
 import { flipLot, flipVersion } from "../shared/flips";
@@ -100,15 +102,15 @@ export function mergeCloudPrice(points: CloudPriceTuple[], row: DailyPrice) {
 }
 
 class HistoryStorageError extends Error {
+  get code() { return this.status; }
   constructor(readonly status: number) { super(`History storage HTTP ${status}`); }
 }
 const transient = (error: unknown) => error instanceof HistoryStorageError
   ? [429, 502, 503, 504].includes(error.status)
   : error instanceof TypeError || (error instanceof Error && ['TimeoutError', 'AbortError', 'SyntaxError'].includes(error.name));
 
-/** Recovery remains inside the existing 40-read/40-write daily envelope:
- * 33 normal documents, at most six recovery reads/four repeated writes, and
- * one final metadata read/write on failure. No new daily admission is created. */
+/** The fixed pilot keeps its original retry limits. Continuous captures have
+ * separate bounded reservations for staging, retries and year boundaries. */
 export class CloudPriceHistory {
   private capturing = false;
   private recoveryReads = 6;
@@ -120,22 +122,28 @@ export class CloudPriceHistory {
       network?: typeof fetch;
       wait?: (signal: AbortSignal) => Promise<void>;
       publishFlipAverages?: boolean;
+      recoverCloses?: boolean;
       npcPriceChanges?: () => Promise<NpcChanges>;
     },
     private session?: TrialSession,
-  ) {}
-  private async wait() {
+  ) {
+    if (config.recoverCloses) {
+      this.recoveryReads = 24;
+      this.recoveryWrites = 16;
+    }
+  }
+  private async wait(ms = 1000) {
     this.session?.assertOpen();
-    const signal = this.session?.signal(5_000) ?? AbortSignal.timeout(5_000);
+    const signal = this.session?.signal(ms + 4000) ?? AbortSignal.timeout(ms + 4000);
     if (this.config.wait) await this.config.wait(signal);
-    else await delay(1_000, undefined, { signal });
+    else await delay(ms, undefined, { signal });
     this.session?.assertOpen();
   }
   private get root() {
     return `https://firestore.googleapis.com/v1/projects/${this.config.project}/databases/(default)/documents`;
   }
   private name(id: string) {
-    if (!/^(meta|flip-v4-averages-[01]|year-20\d\d-(?:[0-9]|[12][0-9]|3[01]))$/.test(id))
+    if (!/^(meta|pending-close|flip-v4-averages-[01]|year-20\d\d-(?:[0-9]|[12][0-9]|3[01]))$/.test(id))
       throw Error("Invalid history document ID");
     return `projects/${this.config.project}/databases/(default)/documents/priceHistory/${id}`;
   }
@@ -160,6 +168,7 @@ export class CloudPriceHistory {
     });
     const parts: Uint8Array[] = [];
     let length = 0;
+    if (!response.body && !response.ok) throw new HistoryStorageError(response.status);
     if (!response.body) throw Error("Empty Firestore response");
     for await (const part of response.body) {
       length += part.length;
@@ -174,20 +183,23 @@ export class CloudPriceHistory {
   async read(ids: string[], retry = true) {
     if (ids.length > 32) throw Error("Too many history documents");
     const output = new Map<string, { value: any; updateTime?: string }>();
-    for (let offset = 0; offset < ids.length; offset += 8) {
-      const batch = ids.slice(offset, offset + 8);
+    const width = this.capturing && !this.config.recoverCloses ? 4 : 8;
+    for (let offset = 0; offset < ids.length; offset += width) {
+      const batch = ids.slice(offset, offset + width);
       const load = () => this.request(
         ":batchGet",
         { documents: batch.map((id) => this.name(id)) },
         { firestoreReads: batch.length },
       );
       let result;
-      try { result = await load(); }
-      catch (error) {
-        if (!this.capturing || !retry || !transient(error) || batch.length > this.recoveryReads) throw error;
-        this.recoveryReads -= batch.length;
-        await this.wait();
-        result = await load();
+      for (let attempt = 0; ; attempt++) {
+        try { result = await load(); break; }
+        catch (error) {
+          if (!this.capturing || !retry || !transient(error) || batch.length > this.recoveryReads ||
+              attempt >= (this.config.recoverCloses ? 2 : 1)) throw error;
+          this.recoveryReads -= batch.length;
+          await this.wait(1000 * 2 ** attempt);
+        }
       }
       if (!Array.isArray(result) || result.length !== batch.length)
         throw Error("Incomplete history read");
@@ -222,30 +234,33 @@ export class CloudPriceHistory {
     }));
     for (let offset = 0; offset < writes.length; offset += 4) {
       const batch = writes.slice(offset, offset + 4);
+      if (offset && this.capturing && this.config.recoverCloses) await this.wait(1000);
       const commit = () => {
         this.session?.take({ firestoreStorageBytes: Buffer.byteLength(JSON.stringify(batch)) }, false);
         return this.request(":commit", { writes: batch }, { firestoreWrites: batch.length }, 64 * 1024);
       };
-      try { await commit(); }
-      catch (error) {
-        if (!this.capturing || !transient(error) || batch.length > this.recoveryWrites) throw error;
-        // 429 is an explicit rejection. A timeout/5xx may follow a completed
-        // atomic commit: reconcile bytes AND original preconditions first.
-        if (!(error instanceof HistoryStorageError && error.status === 429)) {
-          if (batch.length > this.recoveryReads) throw error;
-          this.recoveryReads -= batch.length;
-          const current = await this.read(batch.map(w => w.update.name.split('/').at(-1)!), false);
-          const same = batch.every(w => encodeHistory(current.get(w.update.name.split('/').at(-1)!)?.value) === w.update.fields.packed.stringValue);
-          if (same) continue;
-          const unchanged = batch.every(w => {
-            const doc = current.get(w.update.name.split('/').at(-1)!)!;
-            return w.currentDocument.exists === false ? !doc.value : doc.updateTime === w.currentDocument.updateTime;
-          });
-          if (!unchanged) throw new Error('Daily history changed during an uncertain write');
+      for (let attempt = 0; ; attempt++) {
+        try { await commit(); break; }
+        catch (error) {
+          if (!this.capturing || !transient(error) || batch.length > this.recoveryWrites ||
+              attempt >= (this.config.recoverCloses ? 3 : 1)) throw error;
+          // 429 is an explicit rejection. A timeout/5xx may follow a completed
+          // atomic commit: reconcile bytes AND original preconditions first.
+          if (!(error instanceof HistoryStorageError && error.status === 429)) {
+            if (batch.length > this.recoveryReads) throw error;
+            this.recoveryReads -= batch.length;
+            const current = await this.read(batch.map(w => w.update.name.split('/').at(-1)!), false);
+            const same = batch.every(w => encodeHistory(current.get(w.update.name.split('/').at(-1)!)?.value) === w.update.fields.packed.stringValue);
+            if (same) break;
+            const unchanged = batch.every(w => {
+              const doc = current.get(w.update.name.split('/').at(-1)!)!;
+              return w.currentDocument.exists === false ? !doc.value : doc.updateTime === w.currentDocument.updateTime;
+            });
+            if (!unchanged) throw new Error('Daily history changed during an uncertain write');
+          }
+          this.recoveryWrites -= batch.length;
+          await this.wait(1000 * 2 ** attempt);
         }
-        this.recoveryWrites -= batch.length;
-        await this.wait();
-        await commit();
       }
     }
   }
@@ -310,45 +325,103 @@ export class CloudPriceHistory {
       }
     }
     if (!reduced.rows.size) throw Error("No valid daily prices");
-    const year = historyYear(historyDay(raw.lastUpdated));
+    const sample: CloseSample = {version: 1, at: raw.lastUpdated, quotes: [], lots: {}};
+    for (const row of reduced.rows.values()) {
+      sample.quotes.push([row.item, row.buy, row.sell]);
+      if (!this.config.publishFlipAverages) continue;
+      const book = normalizeBazaar(row.item, raw.products[row.item], row.at, checkedAt);
+      const entry = executeDepth(book.asks, flipLot)?.unit, exit = executeDepth(book.bids, flipLot)?.unit;
+      if (entry && exit) sample.lots![row.item] = [entry, exit, liquidMarket(book) ? 1 : 0];
+    }
+    const closing = checkedAt - historyDayStart(historyDay(sample.at)) >= 86_340_000;
+    if (this.config.recoverCloses && closing) {
+      // Save the real source observation before touching any annual shards.
+      // One replaceable document bounds storage, including across year changes.
+      const pending = (await this.read(["pending-close"])).get("pending-close")!;
+      if (pending.value?.at > sample.at) throw Error("A newer close is already staged");
+      await this.write([{id: "pending-close", updateTime: pending.updateTime, value: sample}]);
+    }
+    return this.publishSample(sample, checkedAt, closing);
+  }
+
+  private async trendFallback(day: number) {
+    const slots = closeSlots(day);
+    const names = slots.map(slot =>
+      `projects/${this.config.project}/databases/(default)/documents/marketCache/${trendSampleKey(slot)}`);
+    const docs = await this.request(":batchGet", {documents: names}, {firestoreReads: names.length});
+    const samples = new Map<number, string>();
+    for (const doc of docs) {
+      const index = names.indexOf(doc.found?.name);
+      const value = doc.found?.fields?.value?.stringValue;
+      if (index >= 0 && typeof value === "string") samples.set(slots[index], value);
+    }
+    return lastTrendClose(day, samples);
+  }
+
+  async recover(day: number, checkedAt: number) {
+    if (!this.config.recoverCloses || day !== historyDay(checkedAt) - 1)
+      throw Error("Only yesterday's close can be recovered");
+    this.capturing = true;
+    try {
+      const meta = (await this.read(["meta"])).get("meta")!.value as HistoryMeta;
+      if (!meta) throw Error("Missing daily history manifest");
+      if (meta.lastSuccess && (historyDay(meta.lastSuccess.at) > day ||
+          (meta.lastSuccess.closing && historyDay(meta.lastSuccess.at) === day))) return null;
+      const pending = (await this.read(["pending-close"])).get("pending-close")!.value;
+      const staged = validClose(pending, day);
+      const sample = staged ? pending : await this.trendFallback(day);
+      if (!sample) throw Error("No retained observation for yesterday's close");
+      const saved = await this.publishSample(sample, checkedAt, true);
+      return {...saved, source: staged ? "pending-close" : "trend-sample"};
+    } finally { this.capturing = false; }
+  }
+
+  private async publishSample(sample: CloseSample, checkedAt: number, closing: boolean) {
+    const day = historyDay(sample.at), year = historyYear(day);
     const metaDoc = (await this.read(["meta"])).get("meta")!;
     if (!metaDoc.value) throw Error("Import cloud history before collection");
     const meta = metaDoc.value as HistoryMeta;
     if (!Array.isArray(meta.years) || meta.years.length > 16)
       throw Error("Invalid history years");
+    if (meta.lastSuccess && meta.lastSuccess.at > sample.at)
+      throw Error("Newer history already published");
+    if (this.config.recoverCloses && !closing && meta.lastSuccess &&
+        (historyDay(meta.lastSuccess.at) < day - 1 ||
+          (historyDay(meta.lastSuccess.at) === day - 1 && !meta.lastSuccess.closing)))
+      throw Error("A late provisional observation cannot replace a missing close");
     const ids = Array.from({ length: HISTORY_SHARDS }, (_, shard) =>
       historyDocument(year, shard),
     );
     const documents = await this.read(ids);
     for (const id of ids)
       documents.get(id)!.value ??= { version: 1, year, items: {} };
-    for (const row of reduced.rows.values()) {
+    for (const [item, buy, sell] of sample.quotes) {
+      const row: DailyPrice = {item, buy, sell, at: sample.at, day, source: "bazaarsignal", reference: "cloud"};
       const shard = documents.get(
         historyDocument(year, historyShard(row.item)),
       )!.value as HistoryShard;
       const series=(shard.items[row.item] ??= []);
       mergeCloudPrice(series, row);
       if (this.config.publishFlipAverages && series.find(q=>q[0]===row.day)?.[1]===row.at) {
-        const book=normalizeBazaar(row.item,raw.products[row.item],row.at,checkedAt);
-        const entry=executeDepth(book.asks,flipLot)?.unit, exit=executeDepth(book.bids,flipLot)?.unit;
+        const lot = sample.lots?.[row.item];
         const lots=shard.lots??={};
         const prior=(lots[row.item]??[]).filter(q=>q[0]>row.day-90 && q[0]!==row.day);
-        if(entry && exit) prior.push([row.day,row.at,entry,exit,liquidMarket(book)?1:0]);
+        if(lot) prior.push([row.day, row.at, ...lot]);
         if(prior.length) lots[row.item]=prior;
         else delete lots[row.item];
       }
     }
     // Prepare every shard before issuing writes. A partial RPC failure retains
     // real points but does not publish a successful collection status.
-    for (const doc of documents.values()) encodeHistory(doc.value);
     await this.write(ids.map((id) => ({ id, ...documents.get(id)! })));
-    const closing =
-      checkedAt - (historyDay(checkedAt) * 86_400_000 + 5 * 3_600_000) >=
-      86_340_000;
+    // Commit the manifest last so interrupted averages can be recovered too.
+    if (this.config.publishFlipAverages) {
+      await this.publishFlipAverages(day - (closing ? 0 : 1), year, [...documents.values()].map(doc => doc.value));
+    }
     const lastSuccess = {
-      at: raw.lastUpdated,
+      at: sample.at,
       checkedAt,
-      items: reduced.rows.size,
+      items: sample.quotes.length,
       closing,
     };
     await this.write([
@@ -363,10 +436,6 @@ export class CloudPriceHistory {
         },
       },
     ]);
-    if (this.config.publishFlipAverages) {
-      const through = historyDay(raw.lastUpdated) - (closing ? 0 : 1);
-      await this.publishFlipAverages(through, year, [...documents.values()].map(doc => doc.value));
-    }
     return lastSuccess;
   }
   async publishFlipAverages(through: number, loadedYear?: number, loadedShards: HistoryShard[] = []) {

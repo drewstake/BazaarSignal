@@ -25,10 +25,17 @@ export function encodeInlineSnapshot(key: string, value: string): string {
     throw new Error('Snapshot exceeds the reviewed inline bound');
   // The Bazaar snapshot carries both the raw and normalized order books.
   // Compress them more densely so busy markets still fit the same document.
-  const compressed = brotliCompressSync(value, { params: {
-    [constants.BROTLI_PARAM_QUALITY]: key === 'bazaar' ? 9 : 5,
+  const compress = (quality: number) => brotliCompressSync(value, { params: {
+    [constants.BROTLI_PARAM_QUALITY]: quality,
     [constants.BROTLI_PARAM_LGWIN]: 24,
   } });
+  let compressed = compress(key === 'bazaar' ? 9 : 5);
+  // Keep the same wire format. Spend extra CPU only on large publications
+  // where the base64 field alone would exceed 720 KiB.
+  if (key === 'bazaar' && compressed.length > 540 * 1024) {
+    const dense = compress(10);
+    if (dense.length < compressed.length) compressed = dense;
+  }
   const encoded = `${prefix}${digest(compressed)}:${compressed.toString('base64')}`;
   if (Buffer.byteLength(encoded) > limit)
     throw new Error('Snapshot exceeds the reviewed inline bound');

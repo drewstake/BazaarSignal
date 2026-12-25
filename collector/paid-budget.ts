@@ -11,6 +11,7 @@ import { type PaidBilling, type GoogleSpend, validPaidBilling, validGoogleSpend 
 import { errorDiagnostic, isTransientMarketFailure, type DiagnosticReporter } from './diagnostics';
 import { LedgerWriteQueue } from './ledger-write-queue';
 import { historyDay, validHistoryItem } from '../shared/daily-price-history';
+import { recoveryDay } from './close-recovery';
 import { flipBoard, type FlipBaselines } from './flips';
 import { PAID_PILOT_INTERVAL } from '../shared/paid-pilot';
 import { CONTINUOUS_LEDGER_KEY, CONTINUOUS_MARKET_ID } from '../shared/continuous-market';
@@ -116,7 +117,7 @@ export class PaidLedger {
     s.reservedUsd += usd;
     for (const [k,n] of Object.entries(costs)) s.reserved[k] = (s.reserved[k] ?? 0) + n;
   }
-  async admit(kind: 'collector' | 'browser' | 'history', id: string, deadline = Infinity) {
+  async admit(kind: 'collector' | 'browser' | 'history', id: string, deadline = Infinity, checkClose = false) {
     if (!/^[a-zA-Z0-9:_./-]{1,250}$/.test(id) || ['__proto__','constructor','prototype'].includes(id)) throw new TrialStopped('Invalid paid invocation');
     return this.change(async (s, now, publish) => {
       if (Object.hasOwn(s.admissions,id)) return null;
@@ -128,16 +129,22 @@ export class PaidLedger {
       if (!this.continuous && count >= PAID_ADMISSION_LIMIT) throw new TrialStopped('Paid request limit reached');
       const envelope = paidEnvelope(kind);
       if (this.continuous && kind === 'history') {
-        // Include the saved control and item catalog used to date NPC price changes.
-        envelope.firestoreReads += 36;
-        envelope.firestoreWrites += 2;
-        envelope.firestoreStorageBytes += 2 * 900 * 1024;
+        // Staging, two calendar years, flip averages, catalog and bounded retries.
+        envelope.firestoreReads = 112;
+        envelope.firestoreWrites = 56;
+        envelope.firestoreStorageBytes = 56 * 900 * 1024;
       }
       if (this.continuous && kind === 'collector') {
-        // Three baseline reads and two atomic writes per publication attempt.
-        envelope.firestoreReads += 9;
-        envelope.firestoreWrites += 6;
-        envelope.firestoreStorageBytes += 3 * 240 * 1024;
+        // Four fenced publication attempts, including the larger book, trend
+        // baselines, verification reads, and one extra control version read.
+        envelope.firestoreReads += 20;
+        envelope.firestoreWrites += 10;
+        envelope.firestoreStorageBytes += 2 * 1152 * 1024 + 4 * 240 * 1024;
+        if (checkClose) {
+          envelope.firestoreReads += 112;
+          envelope.firestoreWrites += 56;
+          envelope.firestoreStorageBytes += 56 * 900 * 1024;
+        }
       }
       // Ledger + receipt publish atomically at admission and finish. Retain room
       // for four CAS attempts and the adapter's two explicit resource retries.
@@ -231,6 +238,7 @@ export function createPaidRuntime(config: {
   ledgerWriteIntervalMs?: number;
   billingFeed?: (billing: PaidBilling, save: (costs: GoogleSpend[]) => Promise<void>, now: number) => Promise<void>;
   history?: { capture: (session: TrialSession, collector: MarketCollector) => Promise<unknown>; item: (session: TrialSession, item: string) => Promise<unknown>;
+    recover?: (session: TrialSession, collector: MarketCollector, day: number, at: number) => Promise<unknown>;
     flipAverages?: (session: TrialSession, at: number) => Promise<FlipBaselines> };
 }) {
   const now = config.now ?? Date.now;
@@ -238,14 +246,14 @@ export function createPaidRuntime(config: {
   // durable budget admission and control/freshness reads remain request-local.
   const snapshots = new SnapshotReadCache();
   const writes = config.ledgerWriteIntervalMs ? new LedgerWriteQueue(config.ledgerWriteIntervalMs) : undefined;
-  async function run(kind: 'collector' | 'browser' | 'history', id: string, work: (session: TrialSession, collector: MarketCollector) => Promise<void>) {
+  async function run(kind: 'collector' | 'browser' | 'history', id: string, work: (session: TrialSession, collector: MarketCollector) => Promise<void>, checkClose = false) {
     const deadline = now() + (kind !== 'browser' ? 80000 : 14000);
     const raw = config.store(), ledger = new PaidLedger(raw, now, config.report, writes, config.continuous);
     let session: TrialSession | null = null;
     try {
       if (!config.continuous && (!Number.isFinite(config.expiresAt) || now() >= config.expiresAt)) throw new TrialStopped('Paid release expired');
       if (kind !== 'browser' && config.billingFeed) await ledger.refreshBilling(config.billingFeed);
-      session = await ledger.admit(kind, id, deadline);
+      session = await ledger.admit(kind, id, deadline, checkClose);
       if (!session) return;
       const store = config.store(session);
       try {
@@ -276,7 +284,23 @@ export function createPaidRuntime(config: {
     } finally { await raw.close(); }
   }
   return {
-    collect: (event: string) => run('collector',event,async (_session,collector) => { await collector.tick(['catalog','election','bazaar']); }),
+    collect: (event: string) => {
+      const at = now();
+      const day = config.continuous && config.history?.recover ? recoveryDay(at) : undefined;
+      return run('collector', event, async (session, collector) => {
+        await collector.tick(['catalog','election','bazaar']);
+        if (day === undefined || !config.history?.recover) return;
+        try {
+          const capture = await config.history.recover(session, collector, day, at);
+          if (capture) config.report?.({event:'daily_history_recovered', day, at:now(), capture});
+        } catch (e) {
+          config.report?.({event:'daily_recovery_failed', severity:'ERROR', day, at:now(), ...errorDiagnostic(e)});
+          // A missing archive must never shut down live updates. Keep the
+          // reservation and allow the next scheduled check to reconcile it.
+          if (e instanceof TrialStopped) throw e;
+        }
+      }, day !== undefined);
+    },
     collectDaily: () => {
       const at = now(), day = historyDay(at);
       const phase = at - (day * 86_400_000 + 5 * 3_600_000) >= 86_340_000 ? 'close' : 'provisional';

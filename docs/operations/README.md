@@ -26,6 +26,7 @@ The owner authorized removal of the app budget and production deployment on Nove
 | Local private-data backup | `npm run backup:local`; [development](../development.md) |
 | Notification authorization and delivery | [Sender procedure](notifications.md) |
 | Market data/history | [History utility boundaries](../features/price-history.md#operator-utilities) |
+| Publication failures, daily recovery and owner alerts | [Market recovery](market-recovery.md) |
 | Catalog regeneration | [Saved inventory and exclusions](../features/BAZAAR-CATALOG.md) |
 | Artwork regeneration | [Canonical inputs](../../assets/artwork/README.md) |
 | Market release tooling | `scripts/deployment-accounting.mjs`, `scripts/verify-market-image.mjs`, `scripts/ledger-v2-production.mjs`; consult the relevant dated rollout record before use |

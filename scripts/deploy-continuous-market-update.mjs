@@ -5,9 +5,11 @@ import { createHash } from 'node:crypto';
 import { createRequire } from 'node:module';
 import { resolve, join } from 'node:path';
 
-const [receiptPath, action = '--inspect'] = process.argv.slice(2);
-if (!receiptPath || !['--inspect', '--apply'].includes(action) || process.argv.length > 4)
-  throw Error('Pass an image receipt and --inspect or --apply');
+const [receiptPath, action = '--inspect', scope] = process.argv.slice(2);
+if (!receiptPath || !['--inspect', '--apply'].includes(action) || process.argv.length > 5 ||
+    (scope !== undefined && scope !== '--collector-only'))
+  throw Error('Pass an image receipt and --inspect or --apply, optionally followed by --collector-only');
+const targets = scope === '--collector-only' ? ['refreshmarket'] : ['marketapi', 'refreshmarket'];
 const receipt = JSON.parse(await fs.readFile(receiptPath, 'utf8'));
 const sha = data => createHash('sha256').update(data).digest('hex');
 if (!receipt.localRuntimeSmokeVerified || !receipt.localRuntimeSmoke?.operatingModes?.includes('continuous') ||
@@ -70,11 +72,11 @@ const manifestBytes = await blob(receipt.imageDigest), manifest = JSON.parse(man
 if (manifest.layers?.length !== 1 || manifest.layers[0].size > 64 * 1024 ** 2) throw Error('Unexpected image layout');
 for (const descriptor of [manifest.config, ...manifest.layers])
   if ((await blob(descriptor.digest)).length !== descriptor.size) throw Error('Image size mismatch');
-console.log(JSON.stringify({ action, image: receipt.imageDigest,
+console.log(JSON.stringify({ action, targets, image: receipt.imageDigest,
   previousRevisions: Object.fromEntries(Object.entries(before.services).map(([name, service]) => [name, service.latestReadyRevision])),
   changes: 'Container image only; existing continuous mode, resources, traffic, schedules and permissions preserved' }));
 if (action === '--inspect') process.exit(0);
-const directory = resolve('.local', `continuous-timeout-release-${Date.now()}`);
+const directory = resolve('.local', `continuous-market-release-${Date.now()}`);
 await fs.mkdir(directory);
 await fs.writeFile(join(directory, 'before.json'), JSON.stringify(before, null, 2));
 const journal = { at: before.at, image: receipt.imageDigest, directory, uploaded: false, operations: {}, services: {} };
@@ -96,9 +98,9 @@ for (const descriptor of [manifest.config, ...manifest.layers]) {
 const uploaded = await request(`${registry}/v2/${repository}/manifests/${receipt.imageDigest}`, 'PUT', manifestBytes, manifest.mediaType);
 if (uploaded.headers.get('docker-content-digest') !== receipt.imageDigest) throw Error('Uploaded digest mismatch');
 // Keep a named recovery artifact as well as the immutable digest.
-await request(`${registry}/v2/${repository}/manifests/timeout-recovery-${receipt.imageDigest.slice(7, 19)}`, 'PUT', manifestBytes, manifest.mediaType);
+await request(`${registry}/v2/${repository}/manifests/continuous-${receipt.imageDigest.slice(7, 19)}`, 'PUT', manifestBytes, manifest.mediaType);
 journal.uploaded = true; await save();
-for (const name of ['marketapi', 'refreshmarket']) {
+for (const name of targets) {
   const current = await json(run + name), previous = before.services[name];
   if (current.etag !== previous.etag) throw Error(`Concurrent configuration change: ${name}`);
   const template = structuredClone(current.template);

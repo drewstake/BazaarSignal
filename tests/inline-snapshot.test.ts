@@ -25,7 +25,7 @@ it('fits a busy Bazaar book without dropping raw or normalized levels', () => {
   const encoded = encodeInlineSnapshot('bazaar', raw);
   expect(Buffer.byteLength(encoded)).toBeLessThanOrEqual(896 * 1024);
   expect(decodeInlineSnapshot('bazaar', encoded)).toBe(raw);
-});
+}, 15000);
 
 it('rejects unknown, corrupt, oversized, or unsupported inline data without falling back', () => {
   expect(() => encodeInlineSnapshot('auctions', '{}')).toThrow('bound');

@@ -14,7 +14,9 @@ Daily history provides 1M / 1Y / All views. A day uses **fixed EST (UTC−05:00)
 
 The archive combines BazaarSignal observations and imported Skytrack/Bazaar Calc data. The newest actual timestamp wins across sources; ties prefer BazaarSignal, then Skytrack, then Bazaar Calc. Sides stay together from a single observation. The importer records source notices, pinned revisions, checksums and receipts under `.local/history-import/`. Source listings do not guarantee usable data. No Auction House price substitutes are used.
 
-Local storage is `.local/price-history.sqlite` by default. Cloud storage uses compressed item shards per year plus a manifest; selected-item reads return just that item's series. The implementation supports a scheduled daily capture at 23:59 fixed EST under the same budget/expiry gates. This describes the scheduler configuration, not current service availability. [Historical cloud-history evidence](../measurements/cloud-price-history-deployment.json) records an earlier deployment.
+Local storage is `.local/price-history.sqlite` by default. Cloud storage uses compressed item shards per year plus a manifest. Selected-item reads return just that item's series. The daily capture starts at 23:59 fixed EST. In continuous mode the collector saves the original observation and available ten-unit quotes in a single replaceable staging document. It publishes the success marker after writing the annual shards and flip averages.
+
+The collector checks yesterday's close at 00:15, 00:45, 02:15 and 12:15 fixed EST. If publication failed, it restores the staged sample or uses the latest valid saved market observation from the final hour of the day. Fallback observations preserve their source timestamps and have no inferred depth. If neither source is available, that date stays missing. See [recovery and alerts](../operations/market-recovery.md).
 
 ## Device observations and portfolio history
 
