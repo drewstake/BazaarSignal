@@ -86,7 +86,29 @@ it("makes one selected-item GET, coalesces concurrent selections, and reuses unt
   expect(fetcher).toHaveBeenCalledTimes(2);
 });
 
-it("refreshes selected books at each quarter-hour read boundary and shares each response", async () => {
+it("refreshes continuous books two minutes after each five-minute slot and shares concurrent reads", async () => {
+  vi.stubEnv("VITE_MARKET_OPERATING_MODE", "continuous");
+  vi.stubEnv("VITE_MARKET_TRIAL_ID", "continuous-v1");
+  vi.stubEnv("VITE_MARKET_TRIAL_END", "");
+  const fetcher = vi.fn(async () => Response.json({
+    bazaar: [item("BOOSTER_COOKIE", Date.now())],
+    usage: { mode: "normal", trialId: "continuous-v1", pollMs: 300_000 },
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  const { selectedBazaarDetail } = await import("../src/companion/bazaar-search-data");
+  const read = () => selectedBazaarDetail("BOOSTER_COOKIE");
+  await read();
+  for (let i = 0; i < 12; i++) {
+    vi.setSystemTime(fixtureTime + i * 300_000 + 119_999);
+    await read();
+    expect(fetcher).toHaveBeenCalledTimes(i + 1);
+    vi.setSystemTime(Date.now() + 1);
+    await Promise.all([read(), read()]);
+    expect(fetcher).toHaveBeenCalledTimes(i + 2);
+  }
+});
+
+it("refreshes pilot books at each quarter-hour read boundary and shares each response", async () => {
   const fetcher = vi.fn(async () => Response.json({ bazaar: [item("BOOSTER_COOKIE", Date.now())],
     usage: { ...usage, pollMs: 900_000 } }));
   vi.stubGlobal("fetch", fetcher);

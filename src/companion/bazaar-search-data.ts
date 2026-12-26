@@ -3,11 +3,10 @@ import {
   MARKET_READ_OFFSET,
   marketReadSlot,
 } from "../../shared/market-schedule";
-import { PAID_PILOT_INTERVAL } from "../../shared/paid-pilot";
 import type { Level } from "../../shared/model";
 import { fixtureMode, marketRequest, marketUrl } from "./api";
 import { holdingCatalogItem } from "./holding-catalog";
-import { marketPolicySnapshot, pollingDirective } from "./polling";
+import { priceCheckInterval, marketPolicySnapshot, pollingDirective } from "./polling";
 import { localPreviewMarketRead } from "./local-market-preview";
 import { savedBazaarBook, type SavedBazaarBook } from "./request-cache";
 
@@ -43,7 +42,7 @@ export async function selectedBazaarDetail(
   const localSnapshot = localPreviewMarketRead(marketUrl(path));
   const saved = await savedBazaarBook(marketUrl("bazaar"), itemId);
   const policy = pollingDirective();
-  const interval = Math.max(PAID_PILOT_INTERVAL, policy.pollMs);
+  const interval = Math.max(priceCheckInterval, policy.pollMs);
   const slot = marketReadSlot(Date.now(), interval);
   const restricted =
     policy.mode === "paused" || (policy.retryAt ?? 0) > Date.now();
@@ -179,6 +178,6 @@ export function searchDetailStale(
       !isValidSample(detail.item.observedAt, now) ||
       !isValidSample(detail.item.upstreamAt, now) ||
       !isFresh(detail.item.upstreamAt, detail.item.observedAt) ||
-      now - detail.item.upstreamAt >= Math.max(PAID_PILOT_INTERVAL, marketPolicySnapshot().pollMs) + MARKET_READ_OFFSET)
+      now - detail.item.upstreamAt >= Math.max(priceCheckInterval, marketPolicySnapshot().pollMs) + MARKET_READ_OFFSET)
   );
 }

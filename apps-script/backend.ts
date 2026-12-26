@@ -8,7 +8,7 @@ import { sharedMarket } from './companion';
 import { PORTFOLIO_EVALUATION_ENABLED } from '../shared/companion/portfolio-policy';
 import { BACKGROUND_JOBS_ENABLED, EMAIL_DELIVERY_ENABLED } from '../shared/automation-policy';
 import { paidPilotAlertWindow, PAID_PILOT_INTERVAL } from '../shared/paid-pilot';
-import { CONTINUOUS_MARKET_ID } from '../shared/continuous-market';
+import { continuousMarket, CONTINUOUS_MARKET_ID } from '../shared/continuous-market';
 import { marketServiceActive } from '../shared/market-mode';
 import { MARKET_HOUR, MARKET_REFRESH_MS, marketAlertWindow } from '../shared/market-schedule';
 import { orderWatchRequest, portfolioNotificationRequest, runPortfolioNotifications } from './portfolio-backend';
@@ -237,16 +237,20 @@ export function scheduledPaidMinuteTick() {
     try { settings(); return scheduledAdminDailyTick(); }
     catch { return {ok:false,error:'Daily Admin report did not complete; next attempt is tomorrow.'}; }
   }
-  if (!paidPilotAlertWindow(Date.now())) return {ok:true,skipped:true};
-  const properties=props();
-  if (!marketServiceActive(properties.getProperty('MARKET_OPERATING_MODE')) || properties.getProperty('MARKET_UPDATES_PAUSED')!=='false') return {ok:true,paused:true};
+  if (!marketAlertWindow(Date.now())) return {ok:true,skipped:true};
+  const properties=props(), mode=properties.getProperty('MARKET_OPERATING_MODE');
+  const continuous=continuousMarket(mode);
+  if (!continuous && !paidPilotAlertWindow(Date.now())) return {ok:true,skipped:true};
+  const interval=continuous ? MARKET_REFRESH_MS : PAID_PILOT_INTERVAL;
+  if (!marketServiceActive(mode) || properties.getProperty('MARKET_UPDATES_PAUSED')!=='false') return {ok:true,paused:true};
   try {
     settings();
     return locked(()=>{
-      const at=Date.now(),slot=String(Math.floor(at/PAID_PILOT_INTERVAL));
+      const at=Date.now(),slot=String(Math.floor(at/interval));
       const previous=properties.getProperty('PAID_LAST_MAIL_SLOT');
-      // An hourly worker may already have checked :02 before this rollout.
-      if(previous===slot || (at%MARKET_HOUR<PAID_PILOT_INTERVAL && previous===String(Math.floor(at/MARKET_HOUR))))return {ok:true,skipped:true};
+      // A prior release may already have checked this same window.
+      const alreadyChecked = (period:number) => at%period<interval && previous===String(Math.floor(at/period));
+      if(previous===slot || alreadyChecked(MARKET_HOUR) || (continuous && alreadyChecked(PAID_PILOT_INTERVAL)))return {ok:true,skipped:true};
       const control=loadControl(),c=control.state,started=Date.now();
       if(started-c.runtimeWindow>=86400000){c.runtimeWindow=started;c.runtimeMs=0;}
       if(c.runtimeMs>=70*60000)return {ok:false,paused:true};
@@ -297,7 +301,7 @@ export function configureContinuousMarket() {
     ScriptApp.newTrigger('scheduledPaidMinuteTick').timeBased().everyMinutes(1).create();
   properties.setProperties({MARKET_OPERATING_MODE:'continuous',MARKET_UPDATES_PAUSED:'false',
     MARKET_TRIAL_START:new Date().toISOString(),MARKET_TRIAL_END:''});
-  return {configured:true,checks:'Every 15 minutes at :02, :17, :32 and :47',expiresAt:null,budgetUsd:null,sender:SENDER};
+  return {configured:true,checks:'Every 5 minutes starting at :02',expiresAt:null,budgetUsd:null,sender:SENDER};
 }
 export function installTrigger() {
   if(!BACKGROUND_JOBS_ENABLED)throw new Error('Background services remain paused');

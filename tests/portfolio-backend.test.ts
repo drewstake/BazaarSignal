@@ -343,7 +343,7 @@ it("only arms mail for a matching server level, never trusting browser evidence"
     expect(() => orderWatchRequest(identity, { ...mark, ...override })).toThrow();
   for (const extra of [{ fixture: true }, { error: "unavailable" }, { stale: true }])
     expect(() => orderWatchRequest(identity, mark, now, () => ({ ...storage.prices, ...extra }))).toThrow();
-  expect(() => orderWatchRequest(identity, mark, now + 18 * 60000)).toThrow();
+  expect(() => orderWatchRequest(identity, mark, now + 7 * 60000)).toThrow();
   expect(storage.commits).toHaveLength(0);
 });
 it("emails a single possible buy fill after a new, fresh, in-range disappearance", () => {
@@ -352,7 +352,7 @@ it("emails a single possible buy fill after a new, fresh, in-range disappearance
   const saved = orderWatchRequest(
     identity,
     { ...mark, sampledAt: 999, recipient: "other@example.test" },
-    now + 600000,
+    now + 7 * 60000 - 1,
   );
   expect(saved.watches[0].sampledAt).toBe(now);
   const send = (globalThis as any).MailApp.sendEmail;

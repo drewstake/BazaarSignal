@@ -4,7 +4,8 @@ import {
   historyPrice,
   validHistoryItem,
 } from "../shared/daily-price-history";
-import { PAID_PILOT_INTERVAL } from "../shared/paid-pilot";
+import { MARKET_REFRESH_MS, MARKET_HOUR } from "../shared/market-schedule";
+import { matchesTrendSlot } from "./trending";
 import { decodeInlineSnapshot } from "./inline-snapshot";
 
 export type CloseQuote = [string, number | null, number | null];
@@ -15,18 +16,17 @@ export type CloseSample = {
   lots?: Record<string, [number, number, 0 | 1]>;
 };
 
-// Use existing quarter-hour invocations. Leave midnight free for the normal
-// close to finish and stop before the rolling 97-slot samples are overwritten.
+// Leave midnight free for the scheduled close. Retry at fixed EST times.
 export function recoveryDay(at: number) {
   const day = historyDay(at);
-  const slot = Math.floor((at - historyDayStart(day)) / PAID_PILOT_INTERVAL);
-  return [1, 3, 9, 49].includes(slot) ? day - 1 : undefined;
+  const slot = Math.floor((at - historyDayStart(day)) / MARKET_REFRESH_MS);
+  return [15, 45, 135, 735].includes(slot * MARKET_REFRESH_MS / 60_000) ? day - 1 : undefined;
 }
 
 export function closeSlots(day: number) {
-  const end = historyDayStart(day + 1) / PAID_PILOT_INTERVAL;
+  const end = historyDayStart(day + 1) / MARKET_REFRESH_MS;
   // The midnight fetch sometimes contains the last pre-midnight observation.
-  return [end, end - 1, end - 2, end - 3, end - 4];
+  return Array.from({ length: 1 + MARKET_HOUR / MARKET_REFRESH_MS }, (_, i) => end - i);
 }
 
 export function validClose(value: any, day: number): value is CloseSample {
@@ -71,9 +71,9 @@ export function lastTrendClose(day: number, samples: Map<number, string>) {
       const prior = JSON.parse(decodeInlineSnapshot("trend-sample", packed));
       const sample = { version: 1, at: prior.at, quotes: prior.quotes };
       if (
-        prior.slot !== slot ||
+        !matchesTrendSlot(prior.slot, slot) ||
         !validClose(sample, day) ||
-        Math.abs(slot * PAID_PILOT_INTERVAL - sample.at) > 300_000 ||
+        Math.abs(slot * MARKET_REFRESH_MS - sample.at) > 300_000 ||
         !sample.quotes.some((q) => q[1] !== null || q[2] !== null)
       )
         continue;

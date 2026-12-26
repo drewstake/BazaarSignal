@@ -4,9 +4,9 @@
 
 Public search uses a bundled catalog. Selecting a valid item reads its saved order book; typing, copying links and exploring already-loaded levels need no additional market request. Order books contain up to 30 returned levels per side. Quantity bars compare level size, not traded-volume history. Item links use `#view=item&item=BOOSTER_COOKIE` without private portfolio parameters.
 
-Visible item pages schedule cache checks according to the operating mode and server directives. In the checked-in paid pilot, publication windows are :02/:17/:32/:47. Hidden pages stop scheduling; returning can perform one due check without replaying missed slots. Server backoff/retry deadlines, pause, expiry and budgets take precedence. Browsers do not start upstream collection.
+Visible item pages schedule cache checks according to the operating mode and server directives. Continuous mode checks every five minutes starting two minutes past the hour. Hidden pages stop scheduling; returning can perform one due check without replaying missed slots. Server backoff/retry deadlines, pause, expiry and budgets take precedence. Browsers do not start upstream collection.
 
-The “Scheduled snapshot” label allows the longer of 15 minutes and the current polling interval, plus two minutes for publication. Failed reads, invalid timestamps and explicitly stale samples still show as stale. Alerts and actionable flips have a three-minute freshness limit. During a temporary wait, a saved book can open immediately. New market and daily history reads respect the retry deadline. See [`polling.ts`](../../src/companion/polling.ts), [`request-cache.ts`](../../src/companion/request-cache.ts) and [`market.ts`](../../shared/market.ts).
+The “Scheduled snapshot” label allows the longer of the configured cadence and the current polling interval, plus two minutes for publication. Failed reads, invalid timestamps and explicitly stale samples still show as stale. Alerts and actionable flips have a three-minute freshness limit. During a temporary wait, a saved book can open immediately. New market and daily history reads respect the retry deadline. See [`polling.ts`](../../src/companion/polling.ts), [`request-cache.ts`](../../src/companion/request-cache.ts) and [`market.ts`](../../shared/market.ts).
 
 ## Daily closes
 

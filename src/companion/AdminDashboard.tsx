@@ -157,7 +157,7 @@ export default function AdminDashboard({ user }: { user: User }) {
                   {status}
                 </strong>
               </div>
-              <span className="admin-pill">15-minute checks</span>
+              <span className="admin-pill">{s?.schedule === "*/5 * * * *" ? 5 : 15}-minute checks</span>
             </div>
             <div className="admin-status-grid">
               <div>
@@ -197,7 +197,7 @@ export default function AdminDashboard({ user }: { user: User }) {
                 The server clock collects this report once daily around{" "}
                 {updateTime}, independently of page visits. Repeated opens
                 cannot trigger collection. Failed attempts are not retried that
-                day. Status and balances describe the measured snapshot; 15-minute
+                day. Status and balances describe the measured snapshot. Scheduled
                 market and email checks continue separately. Unsupported sources
                 retain their original measurement times.
               </p>
@@ -265,7 +265,7 @@ export default function AdminDashboard({ user }: { user: User }) {
               <article>
                 <span>Automatic budget stop</span>
                 <strong>Disabled</strong>
-                <p>Market collection and notification checks run every 15 minutes with no monthly spending cutoff or calendar expiration.</p>
+                <p>Market prices refresh every 5 minutes. The $1 monthly billing alert does not stop collection.</p>
                 <p>Request limits, freshness checks, email quotas, and manual shutdown remain active.</p>
               </article>
             ) : <>

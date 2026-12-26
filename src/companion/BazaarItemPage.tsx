@@ -12,9 +12,8 @@ import {
   selectedBazaarDetail,
   type SearchMarketDetail,
 } from "./bazaar-search-data";
-import { visiblePoll } from "./polling";
+import { priceCheckInterval, visiblePoll } from "./polling";
 import { useMarketPolicy } from "./use-market-policy";
-import { PAID_PILOT_INTERVAL } from "../../shared/paid-pilot";
 import SearchOrderBook from "./SearchOrderBook";
 import BazaarPriceChart from "./BazaarPriceChart";
 import "./bazaar-item-page.css";
@@ -45,7 +44,7 @@ export default function BazaarItemPage({ itemId, user }: { itemId: string; user:
       if (active) {
         setDetail(result);
       }
-    }, PAID_PILOT_INTERVAL, 0, true, { cacheFirst: true });
+    }, priceCheckInterval, 0, true, { cacheFirst: true });
     return () => {
       active = false;
       stopPolling();

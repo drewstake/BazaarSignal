@@ -6,8 +6,8 @@ vi.mock('../apps-script/resource-report',()=>({scheduledResourceTick:vi.fn(),rea
 vi.mock('../apps-script/store',async original=>({...await original() as any,loadControl:()=>control,saveControl:save}));
 import {scheduledPaidMinuteTick} from '../apps-script/backend';
 afterEach(()=>{vi.useRealTimers();vi.unstubAllGlobals();vi.clearAllMocks();});
-it('does no property, database or mail work outside the quarter-hour window',()=>{
-  vi.useFakeTimers();vi.setSystemTime(new Date('2026-10-13T21:07:00Z'));
+it('does no property, database or mail work outside the five-minute window',()=>{
+  vi.useFakeTimers();vi.setSystemTime(new Date('2026-10-13T21:06:00Z'));
   const unexpected=vi.fn(()=>{throw Error('unexpected');});vi.stubGlobal('PropertiesService',{getScriptProperties:unexpected});
   expect(scheduledPaidMinuteTick()).toEqual({ok:true,skipped:true});expect(unexpected).not.toHaveBeenCalled();
 });
@@ -37,6 +37,13 @@ it('retains activation/runtime guards and deduplicates all four notification win
   vi.setSystemTime(new Date('2026-12-01T07:02:00Z'));
   expect(scheduledPaidMinuteTick()).toEqual({ok:true,processed:1,failed:0,complete:true});
   expect(scheduledPaidMinuteTick()).toEqual({ok:true,skipped:true});
+  p.PAID_LAST_MAIL_SLOT=String(Math.floor(Date.now()/900000));
+  expect(scheduledPaidMinuteTick()).toEqual({ok:true,skipped:true});
+  for(const minute of ['07','12']) {
+    vi.setSystemTime(new Date('2026-12-01T07:'+minute+':00Z'));
+    expect(scheduledPaidMinuteTick()).toMatchObject({ok:true,processed:1});
+    expect(scheduledPaidMinuteTick()).toEqual({ok:true,skipped:true});
+  }
   p.MARKET_UPDATES_PAUSED='true';
   vi.setSystemTime(new Date('2026-12-01T07:17:00Z'));
   expect(scheduledPaidMinuteTick()).toEqual({ok:true,paused:true});

@@ -144,9 +144,9 @@ it("uses only authentic prior-day prices when no staged close survived", async (
   const [midnight, previous, older] = closeSlots(day);
   const pack = (slot:number, time:number) => encodeInlineSnapshot("trend-sample",
     JSON.stringify({slot, at:time, quotes:[["ITEM_0",12,null]]}));
-  const samples = new Map([[midnight,pack(midnight,at+1)], [previous,pack(previous,at-901000)],
-    [older,pack(older-97,at-1800000)]]);
-  expect(lastTrendClose(day,samples)?.at).toBe(at-901000);
+  const samples = new Map([[midnight,pack(midnight,at+1)], [previous,pack(previous,at-301000)],
+    [older,pack(older-291,at-600000)]]);
+  expect(lastTrendClose(day,samples)?.at).toBe(at-301000);
   samples.set(midnight,pack(midnight,at-5000));
   f.network.mockImplementation(async (url,init) => {
     const docs = JSON.parse(init.body).documents as string[] | undefined;
@@ -179,11 +179,11 @@ it("a late daily job cannot mask yesterday's missing close with a post-midnight 
   expect(f.docs.has("pending-close")).toBe(false);
 });
 
-it("checks just four existing quarter-hour slots across the fixed EST year boundary", () => {
+it("checks just four recovery slots across the fixed EST year boundary", () => {
   const start = Date.parse("2027-01-01T05:00:00Z");
-  const slots = Array.from({length:96}, (_,i)=>recoveryDay(start+i*900000+53000));
-  expect(slots.flatMap((v,i)=>v===undefined ? [] : [i])).toEqual([1,3,9,49]);
-  expect(slots[1]).toBe(historyDay(start-1));
+  const slots = Array.from({length:288}, (_,i)=>recoveryDay(start+i*300000+53000));
+  expect(slots.flatMap((v,i)=>v===undefined ? [] : [i])).toEqual([3,9,27,147]);
+  expect(slots[3]).toBe(historyDay(start-1));
 });
 
 it("publishes rolling flip averages from the daily close and withholds that day until it ends", async () => {

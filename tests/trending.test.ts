@@ -1,9 +1,20 @@
 import { expect, it } from "vitest";
-import { decodeInlineSnapshot } from "../collector/inline-snapshot";
+import { decodeInlineSnapshot, encodeInlineSnapshot } from "../collector/inline-snapshot";
 import { trendPublication, trendSampleKey } from "../collector/trending";
 import { trialGoogleStore } from "../collector/trial-google";
-import { PAID_PILOT_INTERVAL } from "../shared/paid-pilot";
+import { MARKET_REFRESH_MS } from "../shared/market-schedule";
 import { paidRuntimeFixture, snapshotFixture } from "./support/paid-runtime-fixture";
+
+it("keeps legacy quarter-hour comparisons and all new samples for the full day", async () => {
+  const at = Date.UTC(2026, 11, 26, 0);
+  const slot = at / MARKET_REFRESH_MS;
+  expect(new Set(Array.from({length:289}, (_,i)=>trendSampleKey(slot+i))).size).toBe(289);
+  const oldSlot = (at - 3600000) / 900000;
+  const old = encodeInlineSnapshot("trend-sample", JSON.stringify({slot:oldSlot,at:at-3600000,quotes:[]}));
+  const market = JSON.parse(snapshotFixture("migration", at, 4));
+  const [,board] = await trendPublication(market, async keys => keys.map(k=>k==="trend-slot-"+(oldSlot%97) ? old : undefined));
+  expect(JSON.parse(decodeInlineSnapshot("trending",board.value)).windows[0].baselineAt).toBe(at-3600000);
+});
 
 it("publishes the full price ring and serves all three ranked views from the saved board", async () => {
   const start = Date.UTC(2026, 10, 17, 5);
@@ -45,7 +56,7 @@ it("publishes the full price ring and serves all three ranked views from the sav
     expect(w.rows[0].bidChange).toBeCloseTo((200 / previous - 1) * 100);
     expect(w.rows[0]).toMatchObject({buyActivity7d: 700, sellActivity7d: 800});
   }
-  const key = trendSampleKey(Math.floor(start / PAID_PILOT_INTERVAL) + 96);
+  const key = trendSampleKey(Math.floor(start / MARKET_REFRESH_MS) + 288);
   const sample = JSON.parse(decodeInlineSnapshot("trend-sample", f.f.read(key)!));
   expect(sample.quotes).toContainEqual(["ITEM_3", null, 103]);
   // The modulo addresses still exist, but now refer to the previous rotation.

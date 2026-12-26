@@ -1,4 +1,5 @@
 import type { BazaarItem } from "../shared/companion/types";
+import { MARKET_REFRESH_MS, MARKET_HOUR } from "../shared/market-schedule";
 import { PAID_PILOT_INTERVAL } from "../shared/paid-pilot";
 import { trendHours, trendLimit, trendLiquidity, type TrendBoard, type TrendRow } from "../shared/trending";
 import type { Snapshot } from "./engine";
@@ -32,17 +33,24 @@ export function liquidMarket(item: BazaarItem) {
 
 // Keep both endpoints of a 24-hour comparison. Slot stamps distinguish an
 // overwritten position from a missed collection in the current rotation.
-export const trendSampleKey = (slot: number) => "trend-slot-" + (slot % 97);
+// Reuse the original 97 quarter-hour keys, with a parallel ring for each
+// intervening five-minute offset. Old stamps remain usable during rollout.
+const stride = PAID_PILOT_INTERVAL / MARKET_REFRESH_MS;
+const slotsPerHour = MARKET_HOUR / MARKET_REFRESH_MS;
+export const trendSampleKey = (slot: number) =>
+  "trend-slot-" + (Math.floor(slot / stride) % 97 + (slot % stride) * 97);
+export const matchesTrendSlot = (stamp: number, slot: number) =>
+  stamp === slot || (slot % stride === 0 && stamp === slot / stride);
 
 export async function trendPublication(market: Market, read: (keys: string[]) => Promise<(string | undefined)[]>) {
-  const slot = Math.floor(market.observedAt / PAID_PILOT_INTERVAL);
+  const slot = Math.floor(market.observedAt / MARKET_REFRESH_MS);
   const items = new Map(market.data.items.map(item => [item.id, item]));
   const quotes: Quotes = Object.keys(market.data.raw.products).map(id => {
     const item = items.get(id);
     return [id, item?.asks[0]?.pricePerUnit ?? null, item?.bids[0]?.pricePerUnit ?? null];
   });
   const sample: Sample = { slot, at: market.upstreamAt, quotes };
-  const baselines = await read(trendHours.map(hours => trendSampleKey(slot - hours * 4)));
+  const baselines = await read(trendHours.map(hours => trendSampleKey(slot - hours * slotsPerHour)));
   const board: TrendBoard = { version: 2, at: sample.at, items: quotes.length, windows: [] };
   const liquid = market.data.items.filter(liquidMarket);
   for (const [index, hours] of trendHours.entries()) {
@@ -50,8 +58,8 @@ export async function trendPublication(market: Market, read: (keys: string[]) =>
     const prior: Sample | null = packed ? JSON.parse(decodeInlineSnapshot("trend-sample", packed)) : null;
     const window = { hours, baselineAt: null as number | null, gainers: 0, rows: [] as TrendRow[] };
     board.windows.push(window);
-    if (!prior || prior.slot !== slot - hours * 4 ||
-        Math.abs(sample.at - prior.at - hours * 3_600_000) > 5 * 60_000) continue;
+    if (!prior || !matchesTrendSlot(prior.slot, slot - hours * slotsPerHour) ||
+        Math.abs(sample.at - prior.at - hours * MARKET_HOUR) > MARKET_REFRESH_MS) continue;
     window.baselineAt = prior.at;
     const previous = new Map(prior.quotes.map(([id, offer, bid]) => [id, { offer, bid }]));
     for (const item of liquid) {

@@ -22,14 +22,14 @@ it('continuous operation crosses months and the former limits without changing s
   let at = now;
   const ledger = new PaidLedger(store, () => at, undefined, undefined, true);
   try {
-    for (const date of ['2026-11-07T21:00:00Z', '2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z']) {
+    for (const date of ['2026-11-07T21:00:00Z', '2026-11-07T21:05:00Z', '2026-12-01T00:00:00Z', '2027-01-01T00:00:00Z']) {
       at = Date.parse(date);
       const attempts = await Promise.all([ledger.admit('collector', date), ledger.admit('collector', date + '-duplicate')]);
       expect(attempts.filter(Boolean)).toHaveLength(1);
       await attempts.find(Boolean)!.finish();
     }
     const saved = JSON.parse((await store.read(CONTINUOUS_LEDGER_KEY))!);
-    expect(saved.admissionCount).toBe(5003);
+    expect(saved.admissionCount).toBe(5004);
     expect(saved.reservedUsd).toBeGreaterThan(99);
     expect(saved.stoppedAt).toBeUndefined();
     expect(await store.read(PAID_BUDGET_KEY)).toBe(old);
@@ -59,6 +59,7 @@ it('only the continuous release polls after October and it still honors terminal
   vi.stubEnv('VITE_MARKET_TRIAL_END', '');
   const p = await import('../src/companion/polling');
   expect(p.configuredPause).toBe(false);
+  expect(p.pollingDirective().pollMs).toBe(300000);
   p.applyPollingDirective({ mode: 'normal', pollMs: 900000, trialId: CONTINUOUS_MARKET_ID });
   vi.setSystemTime(new Date('2027-02-01T00:00:00Z'));
   expect(p.pollingDirective()).toEqual({ mode: 'normal', pollMs: 900000, trialId: CONTINUOUS_MARKET_ID });
@@ -96,7 +97,7 @@ it('serves cached prices after expiry without polling the retired billing feed o
   const response = await f.request(undefined, 'GET', runtime);
   expect(response.status, JSON.stringify(reports)).toBe(200);
   expect(response.body.bazaar).toHaveLength(10);
-  expect(response.body.usage).toEqual({ mode: 'normal', pollMs: 900000, bazaarMs: 900000, trialId: CONTINUOUS_MARKET_ID });
+  expect(response.body.usage).toEqual({ mode: 'normal', pollMs: 300000, bazaarMs: 300000, trialId: CONTINUOUS_MARKET_ID });
   expect(f.f.read(PAID_BUDGET_KEY)).toBe(old);
   expect(shutdown).not.toHaveBeenCalled();
   expect(feed).not.toHaveBeenCalled();
@@ -107,7 +108,7 @@ it('reports continuous status without interpreting usage estimates as a budget s
   report.pilot = { budgetPolicy: 'uncapped', measuredAt: now, startsAt: now - 1,
     expiresAt: null, budgetUsd: 0, stopUsd: 0, reservedUsd: 99, stoppedAt: null,
     reason: null, lastPriceCheck: now - 1, priceError: null };
-  report.scheduler = { measuredAt: now, state: 'ENABLED', schedule: '*/15 * * * *', expiresAt: null };
+  report.scheduler = { measuredAt: now, state: 'ENABLED', schedule: '*/5 * * * *', expiresAt: null };
   expect(pilotStatus(parseAdminReport(report), now)).toBe('Active');
   report.pilot.stoppedAt = now;
   expect(pilotStatus(report, now)).toBe('Stopped');

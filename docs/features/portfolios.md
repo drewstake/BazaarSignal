@@ -26,7 +26,7 @@ The optional email checkbox applies to the whole selection. Each price can trigg
 
 Markers belong to your account and are independent of your holdings. Marking a pending order or receiving an alert leaves your portfolio unchanged. To request a one-time email, check the box on the marker and enable **Settings → Account & email → Email alerts**. The server checks the price and quantity in the current scheduled snapshot when you enable the alert.
 
-The worker checks fresh books about every 15 minutes. It looks for a later snapshot where the level is absent and a lower bid or higher ask is visible, or the market explicitly reports zero orders on that side. Smaller quantities and prices pushed beyond the visible depth do not trigger an email. Other players may share your price. New orders can hide fills between checks, and cancellations can also clear a level. Verify the result in SkyBlock.
+The worker checks fresh books about every 5 minutes. It looks for a later snapshot where the level is absent and a lower bid or higher ask is visible, or the market explicitly reports zero orders on that side. Smaller quantities and prices pushed beyond the visible depth do not trigger an email. Other players may share your price. New orders can hide fills between checks, and cancellations can also clear a level. Verify the result in SkyBlock.
 
 ## Price notifications
 

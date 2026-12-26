@@ -12,9 +12,19 @@ The signed-in Google Cloud Billing report was filtered to project `bazaarsignal-
 
 `MARKET_OPERATING_MODE=continuous` selects an explicit runtime without the October deadline, $4.50/$5 spending stop, or lifetime pilot admission cap. A new `marketCache/market-operations` ledger uses identity `continuous-v1` and `budgetPolicy: uncapped`. Its monetary limits and expiry are encoded as zero to mean disabled; Admin exposes them as “Disabled” and “None.” Usage estimates and separate deduplication receipts continue accumulating. The new record links the original paid ledger's SHA-256; it never resets or rewrites that ledger.
 
-The existing 15-minute cadence, finite per-request resource envelopes, timeouts, maximum service instances, upstream rate limits, freshness checks, email quotas, deduplication, owner stop, and error shutdown remain. Historical paid/free-tier modes retain their original restrictions. Continuous mode does not consume the retired October spending feed. Admin links to current Google Billing and never labels unavailable cost data as zero.
+The collector runs every five minutes on the UTC clock. Visible clients and the notification worker check the cache about two minutes after each scheduled collection. There are 288 collection slots per day, plus the separate daily close. A project-scoped Google Cloud budget alerts the owner at $1 of actual monthly spend after credits. It does not enforce a spending cap.
 
-## Release evidence
+The existing per-request resource limits, timeouts, maximum service instances, upstream rate limits, freshness checks, email quotas, deduplication, owner stop, and error shutdown remain. Historical paid/free-tier modes retain their original restrictions. Continuous mode does not consume the retired October spending feed. Admin links to current Google Billing and never labels unavailable cost data as zero.
+
+## December 25 five-minute rollout
+
+The live revisions are `marketapi-00047-5hp` and `refreshmarket-00045-bxg`. The existing refresh job uses `*/5 * * * *` UTC. The separate close still runs at 04:59 UTC. Only the refresh schedule changed on Scheduler. The first saved due time was aligned with the next scheduled invocation using a Firestore update-time precondition. The release journal is in `.local/continuous-market-release-1798243267839/`.
+
+The trend store retains three sets of 97 samples. Quarter-hour slots reuse the original keys and accept old slot numbers after timestamp validation. The two intervening sets populate as new data arrives. A comparison stays unavailable until a matching observation exists for its window.
+
+The existing Apps Script minute trigger uses the saved backend source. Its checks start at two minutes past the hour and repeat five minutes apart. The versioned web endpoint and the separate resource reporting file were left in place. Existing tabs may need a reload to pick up the new polling interval.
+
+## November 7 release evidence
 
 - Market API revision `marketapi-00033-w64` and collector revision `refreshmarket-00030-bgz` run verified image `sha256:2434b2d03e2f3128572375f0b9ea87d996af2a324fa2861c764d4fe3342e898f` in explicit continuous mode. Obsolete live/trial environment values were removed.
 - Both original Cloud Scheduler jobs are enabled with unchanged targets, identities, timeouts and schedules: collection `*/15 * * * *` UTC and daily close `59 4 * * *` UTC. The API is publicly readable; the collector remains private. Instance/resource limits are unchanged.
@@ -36,7 +46,7 @@ Local receipts and rollback material are in `.local/continuous-release-2026-11-0
 2. Build Hosting with `node scripts/build-continuous-site.mjs`, build Apps Script with `node scripts/build-apps-script.mjs`, and build/verify the market image with the existing image tools. Do not use old fixed-period activation scripts or change their historical checks.
 3. With both schedules paused and the API private, deploy both verified market handlers with `MARKET_OPERATING_MODE=continuous`; remove obsolete live/trial expiry environment values. Preserve service accounts, instance limits, timeouts, base-image configuration, and the existing URLs.
 4. Inspect then initialize with `node scripts/initialize-continuous-market.mjs <verified-image-receipt> --inspect` and `--apply`. Apply requires both verified continuous handlers to be ready and private, both schedules paused, and unchanged historical accounting. It atomically verifies old document versions and creates the new ledger only if absent. It does not resume jobs or change IAM. An existing operational ledger must never be replaced to clear a stop.
-5. Restore public cache API invocation and the existing 15-minute and daily-close schedules. Verify a natural successful collection and a current cache response with identity `continuous-v1`, without a trial expiry. Keep the collector private.
+5. Restore public cache API invocation and the five-minute and daily-close schedules. Verify a natural successful collection and a current cache response with identity `continuous-v1`, without a trial expiry. Keep the collector private.
 6. Publish the matching Apps Script source and existing web deployment. Under the existing sender account, run `configureContinuousMarket` in the editor after the API is verified. It sends no mail, preserves opt-ins/receipts, and reuses the existing minute trigger. Publish the matching Hosting artifact; do not run the default paused build over it.
 7. Verify current portfolio prices, schedule state, notification-worker execution, Admin status, original ledger hashes, and the deployed asset hashes. Do not send an invented test notification. Rollback pauses the schedules/worker, restores the saved revisions and Hosting version, and keeps both ledgers and all user records.
 

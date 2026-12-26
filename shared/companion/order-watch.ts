@@ -1,6 +1,5 @@
 import { isFresh, isValidSample } from "../market";
-import { MARKET_READ_OFFSET } from "../market-schedule";
-import { PAID_PILOT_INTERVAL } from "../paid-pilot";
+import { MARKET_READ_OFFSET, MARKET_REFRESH_MS } from "../market-schedule";
 import type { BazaarItem } from "./types";
 
 /** The side is the player's resting order, not the instant transaction side. */
@@ -85,7 +84,7 @@ export function orderEvidence(
   // a fresh worker sample can trigger mail.
   if (
     capture
-      ? now - item.upstreamAt >= PAID_PILOT_INTERVAL + MARKET_READ_OFFSET
+      ? now - item.upstreamAt >= MARKET_REFRESH_MS + MARKET_READ_OFFSET
       : !isFresh(item.upstreamAt, now)
   )
     return null;

@@ -68,7 +68,7 @@ await policy('BazaarSignal • Market update failed', {conditionMatchedLog:{filt
   '(jsonPayload.event="paid_market_throttled" AND jsonPayload.kind="collector") OR '+
   '(jsonPayload.event="paid_market" AND jsonPayload.kind="collector" AND NOT jsonPayload.observed.bazaarRefreshesCompleted:*))) OR ('+
   scheduler+'"firebase-schedule-refreshMarket-us-central1")'}},
-  'A market update failed or did not complete. Check the next quarter-hour publication and inspect Firestore errors before intervening.');
+  'A market update failed or did not complete. Check the next five-minute publication and inspect Firestore errors before intervening.');
 await policy('BazaarSignal • Daily price archive failed', {conditionMatchedLog:{filter:
   '('+service+' AND (jsonPayload.event="daily_history_failed" OR jsonPayload.event="daily_recovery_failed" OR '+
   '(jsonPayload.event="paid_market_throttled" AND jsonPayload.kind="history"))) OR ('+scheduler+'"bazaar-daily-close")'}},

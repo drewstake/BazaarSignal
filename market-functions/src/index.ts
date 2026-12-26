@@ -129,7 +129,7 @@ export const marketApi = onRequest(
 );
 export const refreshMarket = onSchedule(
   {
-    schedule: paid ? PAID_COLLECTION_SCHEDULE : live ? MARKET_COLLECTION_SCHEDULE : "* * * * *",
+    schedule: continuous ? MARKET_COLLECTION_SCHEDULE : paid ? PAID_COLLECTION_SCHEDULE : live ? MARKET_COLLECTION_SCHEDULE : "* * * * *",
     timeZone: "Etc/UTC",
     region: "us-central1",
     memory: "1GiB",

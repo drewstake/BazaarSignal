@@ -29,7 +29,6 @@ import {
   historyDayLabel as date,
   historyDayStart,
 } from "../../shared/daily-price-history";
-import { PAID_PILOT_INTERVAL } from "../../shared/paid-pilot";
 import { trendLiquidity } from "../../shared/trending";
 import { formatEstDateTime } from "../time";
 import { exact } from "./components";
@@ -37,7 +36,7 @@ import { marketRequest } from "./api";
 import { loadDailyHistory, type DailyHistory } from "./daily-price-history";
 import PriceHistoryPlot from "./PriceHistoryPlot";
 import { MarketCard, MarketGrid } from "./MarketCards";
-import { PAUSED_MESSAGE, visiblePoll } from "./polling";
+import { priceCheckInterval, PAUSED_MESSAGE, visiblePoll } from "./polling";
 import { useMarketPolicy } from "./use-market-policy";
 import { useVisibleNow } from "./use-visible-now";
 
@@ -476,7 +475,7 @@ export default function FlipSection() {
               e instanceof Error ? e.message : "Flip finder unavailable.",
             );
         }
-      }, PAID_PILOT_INTERVAL, 0, true, { cacheFirst: true }),
+      }, priceCheckInterval, 0, true, { cacheFirst: true }),
     [lot],
   );
   const stale =
@@ -701,7 +700,7 @@ export default function FlipSection() {
           {trendLiquidity.ordersPerSide} orders within{" "}
           {trendLiquidity.nearPricePct}% of the best quote. A lot spread above
           10% goes on watch. Actionable quotes expire after three minutes. The
-          collector refreshes every 15 minutes.
+          collector refreshes every {priceCheckInterval / 60_000} minutes.
         </p>
         <p>
           The average requires five usable days, 60% coverage and a quote in the

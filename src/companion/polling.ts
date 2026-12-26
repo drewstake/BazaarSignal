@@ -7,6 +7,7 @@ export type PollDirective = { mode: "normal" | "warning" | "slow" | "paused"; po
 const configuredEnd = Date.parse(import.meta.env.VITE_MARKET_TRIAL_END ?? "");
 const configuredTrialId = import.meta.env.VITE_MARKET_TRIAL_ID;
 const continuous = continuousMarket(import.meta.env.VITE_MARKET_OPERATING_MODE);
+export const priceCheckInterval = continuous ? MARKET_REFRESH_MS : PAID_PILOT_INTERVAL;
 const paidMode = continuous || paidPilotActive(import.meta.env.VITE_MARKET_OPERATING_MODE);
 const liveMode = paidMode || import.meta.env.VITE_MARKET_OPERATING_MODE === "free-tier";
 const maximumWindow = liveMode ? 32 * 86400_000 : 15 * 60_000;
@@ -14,7 +15,7 @@ const boundedTrial = /^[a-zA-Z0-9_-]{1,100}$/.test(configuredTrialId ?? '') && N
 export const configuredPause = (!PORTFOLIO_COLLECTION_ENABLED && !paidMode) || import.meta.env.VITE_MARKET_UPDATES_PAUSED === "true" ||
   (!import.meta.env.DEV && (import.meta.env.VITE_MARKET_UPDATES_PAUSED !== "false" ||
     !(continuous ? configuredTrialId === CONTINUOUS_MARKET_ID && !import.meta.env.VITE_MARKET_TRIAL_END : boundedTrial)));
-let directive: PollDirective = { mode: configuredPause ? "paused" : "normal", pollMs: paidMode ? PAID_PILOT_INTERVAL : liveMode ? MARKET_REFRESH_MS : 20_000,
+let directive: PollDirective = { mode: configuredPause ? "paused" : "normal", pollMs: paidMode ? priceCheckInterval : liveMode ? MARKET_REFRESH_MS : 20_000,
   ...(continuous ? { trialId: CONTINUOUS_MARKET_ID } : boundedTrial ? { expiresAt: configuredEnd, trialId: configuredTrialId } : {}) };
 let deadlineTimer: ReturnType<typeof setTimeout> | undefined;
 function expire() {

@@ -60,7 +60,7 @@ export async function portfolioMarket(assets:string[],signal?:AbortSignal):Promi
  * Gate before tokens or network. Hidden/unmounted portfolios relinquish demand;
  * bounded server leases handle crashes and lost disconnects. */
 export function visiblePortfolioPresence(user:User,assets:string[]) {
-  // Paid collection and mail run every 15 minutes regardless of visible demand. Skip the
+  // Scheduled collection and mail run regardless of visible demand. Skip the
   // no-op admission (and token/preflight/leave requests) before creating timers.
   if(['paid-budget','continuous'].includes(import.meta.env.VITE_MARKET_OPERATING_MODE ?? ''))return ()=>{};
   assets=assets.filter(id=>/^bz_[A-Za-z0-9_:-]{1,100}$/.test(id));

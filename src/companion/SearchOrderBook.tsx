@@ -1,3 +1,4 @@
+import { priceCheckInterval } from "./polling";
 import { useState, type CSSProperties } from "react";
 import type { User } from "firebase/auth";
 import { Bookmark, BookmarkCheck, ListChecks, Mail } from "lucide-react";
@@ -162,7 +163,7 @@ export default function SearchOrderBook({
       <details className="bazaar-book-notes">
         <summary>About this data</summary>
         <p>
-          Checks cached data every 15 minutes while visible; prices may have changed. All returned levels
+          Checks cached data every {priceCheckInterval / 60_000} minutes while visible. Prices may have changed. All returned levels
           are shown, best prices first. The full market may have more depth.
         </p>
         <p>Bars show the item quantity at each price, using the same scale for both sides.</p>

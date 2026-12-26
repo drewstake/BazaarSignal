@@ -1,6 +1,8 @@
 # Market recovery and alerts
 
-The continuous collector runs every 15 minutes. The separate close runs at 04:59 UTC. Both use the private `refreshmarket` service. A successful Scheduler response alone cannot confirm a published snapshot.
+The continuous collector runs every 5 minutes. The separate close runs at 04:59 UTC. Both use the private `refreshmarket` service. A successful Scheduler response alone cannot confirm a published snapshot.
+
+The Google Cloud budget for project `bazaarsignal-510305` emails the owner at $1 of actual monthly USD spend after credits. Billing data can arrive late. The alert does not cap spending or pause collection.
 
 ## What to check
 

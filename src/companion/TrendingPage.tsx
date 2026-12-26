@@ -1,5 +1,4 @@
 import { useEffect, useState } from "react";
-import { PAID_PILOT_INTERVAL } from "../../shared/paid-pilot";
 import { trendHours, trendLiquidity, type TrendBoard, type TrendHours } from "../../shared/trending";
 import { formatEstDateTime } from "../time";
 import { marketRequest } from "./api";
@@ -7,7 +6,7 @@ import { exact } from "./components";
 import { TrendingUp } from "lucide-react";
 import FlipSection from "./FlipPage";
 import { MarketCard, MarketGrid } from "./MarketCards";
-import { PAUSED_MESSAGE, visiblePoll } from "./polling";
+import { priceCheckInterval, PAUSED_MESSAGE, visiblePoll } from "./polling";
 import { useMarketPolicy } from "./use-market-policy";
 import { useVisibleNow } from "./use-visible-now";
 import "./trending.css";
@@ -38,7 +37,7 @@ export default function TrendingPage() {
         if (!signal.aborted || signal.reason?.name === "TimeoutError")
           setError(e instanceof Error ? e.message : "Trending prices are unavailable.");
       }
-    }, PAID_PILOT_INTERVAL, 0, true, { cacheFirst: true });
+    }, priceCheckInterval, 0, true, { cacheFirst: true });
     return () => { stop(); document.title = previous; };
   }, []);
   const period = board?.windows.find(w => w.hours === hours);
@@ -47,7 +46,7 @@ export default function TrendingPage() {
       <header className="trend-mast">
         <h1 id="trend-title">Trending</h1>
         {board && <p className="trend-meta">
-          {message || now - board.at > PAID_PILOT_INTERVAL + 120_000 ? "Last available snapshot" : "Snapshot"} · {formatEstDateTime(board.at)}
+          {message || now - board.at > priceCheckInterval + 120_000 ? "Last available snapshot" : "Snapshot"} · {formatEstDateTime(board.at)}
           {" · "}{exact(board.items)} items
         </p>}
       </header>
@@ -60,7 +59,7 @@ export default function TrendingPage() {
       </header>
       {message && <p role="alert">{message}</p>}
       {!board ? !message && <p className="trend-empty" role="status">{board === undefined ? "Loading market prices…" : "Waiting for the first market snapshot."}</p>
-        : !period?.baselineAt ? <p className="trend-empty" role="status">Waiting for a matching snapshot from {hours} {hours === 1 ? "hour" : "hours"} earlier. Prices are sampled every 15 minutes.</p>
+        : !period?.baselineAt ? <p className="trend-empty" role="status">Waiting for a matching snapshot from {hours} {hours === 1 ? "hour" : "hours"} earlier. Prices are sampled every {priceCheckInterval / 60_000} minutes.</p>
         : <>
           <p className="trend-meta">{exact(period.gainers)} {period.gainers === 1 ? "gainer" : "gainers"}
             {" · "}Compared with {formatEstDateTime(period.baselineAt)}</p>

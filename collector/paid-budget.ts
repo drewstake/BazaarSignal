@@ -13,6 +13,7 @@ import { LedgerWriteQueue } from './ledger-write-queue';
 import { historyDay, validHistoryItem } from '../shared/daily-price-history';
 import { recoveryDay } from './close-recovery';
 import { flipBoard, type FlipBaselines } from './flips';
+import { MARKET_REFRESH_MS } from '../shared/market-schedule';
 import { PAID_PILOT_INTERVAL } from '../shared/paid-pilot';
 import { CONTINUOUS_LEDGER_KEY, CONTINUOUS_MARKET_ID } from '../shared/continuous-market';
 import { PAID_BUDGET_KEY, PAID_ADMISSION_LIMIT, paidReceiptKey, type PaidReceipt } from './paid-ledger-storage';
@@ -123,7 +124,8 @@ export class PaidLedger {
       if (Object.hasOwn(s.admissions,id)) return null;
       const key = paidReceiptKey(s.id, id);
       if (await this.store.read(key)) return null;
-      if (kind === 'collector' && s.lastCollectorAt !== undefined && Math.floor(now / PAID_INTERVAL_MS) <= Math.floor(s.lastCollectorAt / PAID_INTERVAL_MS)) return null;
+      const interval = this.continuous ? MARKET_REFRESH_MS : PAID_INTERVAL_MS;
+      if (kind === 'collector' && s.lastCollectorAt !== undefined && Math.floor(now / interval) <= Math.floor(s.lastCollectorAt / interval)) return null;
       // Keep deduplication for this entire fixed trial. No ambiguous holds are refunded.
       const count = s.admissionCount ?? Object.keys(s.admissions).length;
       if (!this.continuous && count >= PAID_ADMISSION_LIMIT) throw new TrialStopped('Paid request limit reached');
@@ -242,6 +244,7 @@ export function createPaidRuntime(config: {
     flipAverages?: (session: TrialSession, at: number) => Promise<FlipBaselines> };
 }) {
   const now = config.now ?? Date.now;
+  const interval = config.continuous ? MARKET_REFRESH_MS : PAID_INTERVAL_MS;
   // One bounded immutable-payload cache per warm runtime. Stores, sessions,
   // durable budget admission and control/freshness reads remain request-local.
   const snapshots = new SnapshotReadCache();
@@ -258,7 +261,7 @@ export function createPaidRuntime(config: {
       const store = config.store(session);
       try {
         const collector = new MarketCollector(store, livePolicy, session.network(config.network), now, Math.random,
-          (key,amount) => session!.count(key,amount), PAID_INTERVAL_MS, snapshots, config.report);
+          (key,amount) => session!.count(key,amount), interval, snapshots, config.report);
         await work(session,collector);
       } finally { await store.close(); }
       await session.finish();
@@ -377,7 +380,7 @@ export function createPaidRuntime(config: {
             reply = () => { res.writeHead(req.method === 'OPTIONS' ? 204 : 200).end(req.method === 'OPTIONS' ? '' : '{"accepted":true}'); }; return;
           }
           await marketHandler(collector,async (request,response,status,body) => {
-            const text = body === undefined ? '' : JSON.stringify({...body as object,usage:{mode:'normal',pollMs:PAID_INTERVAL_MS,bazaarMs:PAID_INTERVAL_MS,...identity()}});
+            const text = body === undefined ? '' : JSON.stringify({...body as object,usage:{mode:'normal',pollMs:interval,bazaarMs:interval,...identity()}});
             if (Buffer.byteLength(text) > 8 * 1024 ** 2) throw new TrialStopped('Paid response exceeds bound');
             const compressed = text && /\bgzip\b/.test(String(request.headers['accept-encoding'] ?? ''));
             const bytes = compressed ? gzipSync(text) : Buffer.from(text);
@@ -411,7 +414,7 @@ export function createPaidRuntime(config: {
           if (isTransientMarketFailure(error)) {
             const message = 'Price service is temporarily busy. Saved prices remain available; retry after one minute.';
             res.setHeader('Retry-After','60');
-            res.writeHead(503).end(JSON.stringify({error:message,usage:{mode:'slow',pollMs:PAID_INTERVAL_MS,
+            res.writeHead(503).end(JSON.stringify({error:message,usage:{mode:'slow',pollMs:interval,
               retryAt:config.continuous ? now()+60_000 : Math.min(now()+60_000,config.expiresAt),reason:message,...identity()}}));
           } else res.writeHead(503).end(JSON.stringify({error:config.continuous ? 'Price updates stopped because the market service needs attention.' : 'Price updates stopped for the monthly budget or a collection error.',usage:{mode:'paused',pollMs:0}}));
         }
